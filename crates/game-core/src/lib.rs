@@ -2,6 +2,7 @@ use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
 pub const BOARD_SIZE: usize = 3;
+pub const CURRENT_RULESET_VERSION: u32 = 4;
 pub const LINES: [[(usize, usize); 3]; 8] = [
     [(0, 0), (0, 1), (0, 2)],
     [(1, 0), (1, 1), (1, 2)],
@@ -168,6 +169,14 @@ pub enum GameCommand {
         item: ItemKind,
     },
     NextWave,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+pub struct GameReplay {
+    pub seed: u64,
+    pub run_id: String,
+    pub ruleset_version: u32,
+    pub commands: Vec<GameCommand>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
@@ -398,6 +407,8 @@ pub struct GameState {
     pub route_history: Vec<RouteResolution>,
     #[serde(default)]
     pub command_history: Vec<GameCommand>,
+    #[serde(default)]
+    pub command_history_complete: bool,
     pub core_offer: Option<[CoreKind; 3]>,
     next_unit_id: u64,
     rng_state: u64,
@@ -445,6 +456,8 @@ pub enum GameError {
     NoJourneyRoute,
     #[error("route choice is invalid for this expedition stage")]
     InvalidRouteChoice,
+    #[error("the replay uses a different ruleset version")]
+    ReplayRulesetMismatch,
     #[error("item is not available or the selected item is invalid")]
     InvalidItem,
     #[error("formation lane must be between 0 and 2")]
@@ -465,7 +478,7 @@ impl GameState {
             spins_used: 0,
             next_spin_cost: 100,
             shop_prices: item_prices(),
-            ruleset_version: 4,
+            ruleset_version: CURRENT_RULESET_VERSION,
             nudge_available: true,
             board: [[UnitClass::Guardian; 3]; 3],
             units: Vec::new(),
@@ -479,6 +492,7 @@ impl GameState {
             current_route: None,
             route_history: Vec::new(),
             command_history: Vec::new(),
+            command_history_complete: true,
             core_offer: None,
             next_unit_id: 1,
             rng_state: if seed == 0 {
@@ -534,13 +548,21 @@ impl GameState {
         }
     }
 
-    pub fn replay(
-        seed: u64,
-        run_id: impl Into<String>,
-        commands: &[GameCommand],
-    ) -> Result<Self, (usize, GameError)> {
-        let mut game = Self::new(seed, run_id);
-        for (index, command) in commands.iter().cloned().enumerate() {
+    pub fn replay_record(&self) -> Option<GameReplay> {
+        self.command_history_complete.then(|| GameReplay {
+            seed: self.seed,
+            run_id: self.run_id.clone(),
+            ruleset_version: self.ruleset_version,
+            commands: self.command_history.clone(),
+        })
+    }
+
+    pub fn replay(record: &GameReplay) -> Result<Self, (usize, GameError)> {
+        let mut game = Self::new(record.seed, record.run_id.clone());
+        if record.ruleset_version != game.ruleset_version {
+            return Err((0, GameError::ReplayRulesetMismatch));
+        }
+        for (index, command) in record.commands.iter().cloned().enumerate() {
             game.apply_command(command)
                 .map_err(|error| (index, error))?;
         }
@@ -548,7 +570,7 @@ impl GameState {
     }
 
     pub fn migrate_legacy_state(&mut self) -> bool {
-        if self.ruleset_version >= 4 {
+        if self.ruleset_version >= CURRENT_RULESET_VERSION {
             return false;
         }
 
@@ -592,7 +614,8 @@ impl GameState {
             unit.formation_lane = slot % 3;
         }
 
-        self.ruleset_version = 4;
+        self.command_history_complete = false;
+        self.ruleset_version = CURRENT_RULESET_VERSION;
         true
     }
 
@@ -2256,14 +2279,14 @@ mod tests {
         })
         .unwrap();
         let replayed =
-            GameState::replay(game.seed, game.run_id.clone(), &game.command_history).unwrap();
+            GameState::replay(&game.replay_record().unwrap()).unwrap();
         assert_eq!(replayed, game);
         assert_eq!(game.command_history.len(), 2);
     }
 
     #[test]
     fn typed_command_history_replays_battle_event_route_and_wave_progression() {
-        let mut game = run(802);
+        let mut game = run(411);
         game.apply_command(GameCommand::Battle).unwrap();
         assert!(game.pending_event.is_some());
         game.apply_command(GameCommand::ResolveJourneyEvent { choice_index: 0 })
@@ -2275,7 +2298,7 @@ mod tests {
         game.apply_command(GameCommand::Battle).unwrap();
 
         let replayed =
-            GameState::replay(game.seed, game.run_id.clone(), &game.command_history).unwrap();
+            GameState::replay(&game.replay_record().unwrap()).unwrap();
         assert_eq!(replayed, game);
         assert_eq!(game.command_history.len(), 5);
     }
@@ -2298,7 +2321,7 @@ mod tests {
         })
         .unwrap();
         let replayed =
-            GameState::replay(game.seed, game.run_id.clone(), &game.command_history).unwrap();
+            GameState::replay(&game.replay_record().unwrap()).unwrap();
         assert_eq!(replayed, game);
     }
 
@@ -2326,7 +2349,7 @@ mod tests {
                 direction: -1,
             },
         ];
-        let result = GameState::replay(804, "replay-error", &commands);
+        let result = GameState::replay(&GameReplay { seed: 804, run_id: "replay-error".to_string(), ruleset_version: CURRENT_RULESET_VERSION, commands: commands.to_vec() });
         assert_eq!(result.unwrap_err(), (1, GameError::InvalidNudge));
     }
 
@@ -2339,6 +2362,8 @@ mod tests {
         let mut value = serde_json::to_value(game).unwrap();
         let object = value.as_object_mut().unwrap();
         object.insert("ruleset_version".to_string(), serde_json::json!(1));
+        object.remove("command_history");
+        object.remove("command_history_complete");
         for key in [
             "pending_event",
             "pending_route",
@@ -2353,7 +2378,8 @@ mod tests {
 
         assert!(restored.migrate_legacy_state());
         let migrated_event = restored.pending_event.clone().unwrap();
-        assert_eq!(restored.ruleset_version, 4);
+        assert_eq!(restored.ruleset_version, CURRENT_RULESET_VERSION);
+        assert!(!restored.command_history_complete);
         assert!(restored.pending_route.is_none());
         assert!(!restored.migrate_legacy_state());
         assert_eq!(restored.pending_event, Some(migrated_event));
