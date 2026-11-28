@@ -7,7 +7,7 @@ use axum::{
 };
 use serde::Deserialize;
 use serde_json::json;
-use slotbound_core::{FormationRow, GameCommand, GameError, GameState, ItemKind};
+use slotbound_core::{FormationRow, GameCommand, GameError, GameReplay, GameState, ItemKind};
 use sqlx::{PgPool, postgres::PgPoolOptions};
 use std::{
     collections::HashMap,
@@ -48,6 +48,13 @@ impl ApiError {
             status: StatusCode::INTERNAL_SERVER_ERROR,
             code: "storage_failure",
             message: "The run could not be saved".into(),
+        }
+    }
+    fn replay_unavailable() -> Self {
+        Self {
+            status: StatusCode::CONFLICT,
+            code: "replay_unavailable",
+            message: "This legacy run does not contain a complete command history".into(),
         }
     }
     fn database() -> Self {
@@ -231,6 +238,7 @@ fn app_with_storage(data_dir: PathBuf, pool: Option<PgPool>) -> Router {
         .route("/healthz", get(health))
         .route("/api/runs", post(create_run))
         .route("/api/runs/{run_id}", get(get_run))
+        .route("/api/runs/{run_id}/replay", get(get_replay))
         .route("/api/runs/{run_id}/spin", post(spin))
         .route("/api/runs/{run_id}/nudge", post(nudge))
         .route("/api/runs/{run_id}/absorb", post(absorb))
@@ -396,6 +404,15 @@ async fn get_run(
     // Use the same transaction/snapshot path as mutations so a legacy save is
     // migrated and durably persisted on first read rather than only in memory.
     mutate_run(state, run_id, |_| Ok(())).await
+}
+async fn get_replay(
+    State(state): State<AppState>,
+    Path(run_id): Path<String>,
+) -> Result<Json<GameReplay>, ApiError> {
+    let game = mutate_run(state, run_id, |_| Ok(())).await?.0;
+    game.replay_record()
+        .map(Json)
+        .ok_or_else(ApiError::replay_unavailable)
 }
 async fn spin(
     State(state): State<AppState>,
@@ -619,6 +636,20 @@ mod tests {
         let bytes = spun.into_body().collect().await.unwrap().to_bytes();
         let saved_after_spin: GameState = serde_json::from_slice(&bytes).unwrap();
         assert_eq!(saved_after_spin.spins_remaining, 5);
+        assert_eq!(saved_after_spin.command_history.len(), 1);
+        let replay_response = router.clone().oneshot(
+            Request::builder()
+                .uri(format!("/api/runs/{}/replay", created.run_id))
+                .body(Body::empty())
+                .unwrap(),
+        ).await.unwrap();
+        assert_eq!(replay_response.status(), StatusCode::OK);
+        let replay: GameReplay = serde_json::from_slice(
+            &replay_response.into_body().collect().await.unwrap().to_bytes()
+        ).unwrap();
+        assert_eq!(replay.seed, created.seed);
+        assert_eq!(replay.commands.len(), 1);
+        assert_eq!(GameState::replay(&replay).unwrap(), saved_after_spin);
         let uri = format!("/api/runs/{}", created.run_id);
         let response = router
             .clone()
