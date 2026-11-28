@@ -1027,6 +1027,14 @@ mod tests {
                 .unwrap();
         assert_eq!(migrated.ruleset_version, 4);
         assert!(migrated.pending_event.is_some());
+        assert!(!migrated.command_history_complete);
+        let replay = router.clone().oneshot(
+            Request::builder()
+                .uri("/api/runs/legacy-run/replay")
+                .body(Body::empty())
+                .unwrap(),
+        ).await.unwrap();
+        assert_eq!(replay.status(), StatusCode::CONFLICT);
 
         let resolved = router
             .clone()
