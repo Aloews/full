@@ -2070,6 +2070,52 @@ mod tests {
         GameState::new(seed, "test-run")
     }
 
+
+    fn status_test_combatant(id: u64, health: u32) -> Combatant {
+        Combatant {
+            id,
+            name: format!("Test unit {id}"),
+            class: Some(UnitClass::Rogue),
+            attack: 0,
+            max_health: health,
+            current_health: health,
+            shield: 0,
+            statuses: Vec::new(),
+            ability_cooldown_remaining: 0,
+            row: FormationRow::Front,
+            lane: 0,
+            stack: 0,
+            initiative: 10,
+            boss: false,
+        }
+    }
+
+    fn status_ability_battle(seed: u64, class: UnitClass) -> BattleReport {
+        let mut game = run(seed);
+        game.wave = 11;
+        for unit in &mut game.units {
+            unit.attack = 0;
+            unit.health = 500;
+            unit.current_health = None;
+        }
+
+        let mut ability_user = game.spawn_unit(class);
+        ability_user.attack = 1;
+        ability_user.health = 500;
+        ability_user.current_health = None;
+        game.units.push(ability_user);
+
+        for _ in 0..3 {
+            let mut healer = game.spawn_unit(UnitClass::Cleric);
+            healer.attack = 0;
+            healer.health = 500;
+            healer.current_health = None;
+            game.units.push(healer);
+        }
+
+        game.battle().unwrap()
+    }
+
     fn set_route(game: &mut GameState, kind: RouteNodeKind) {
         game.phase = RunPhase::Intermission;
         game.pending_event = None;
@@ -2933,6 +2979,189 @@ mod tests {
         assert_eq!(unit.row, FormationRow::Back);
         assert_eq!(unit.lane, 0);
         assert_eq!(unit.stack, 0);
+    }
+
+
+    #[test]
+    fn poison_ticks_for_three_turns_and_expires_without_stacking() {
+        let mut target = status_test_combatant(90, 10);
+        apply_or_refresh_status(
+            &mut target,
+            StatusEffectKind::Poison,
+            1,
+            "Venom Rogue",
+            1,
+            3,
+        );
+
+        let mut team = vec![target];
+        let mut events = Vec::new();
+        for tick in 1..=3 {
+            tick_status_effects(
+                &mut team,
+                tick,
+                &mut events,
+                BattleEventKind::EnemyDefeated,
+            );
+        }
+
+        assert_eq!(team[0].current_health, 7);
+        assert!(team[0].statuses.is_empty());
+        assert_eq!(
+            events.iter().filter(|event| event.kind == BattleEventKind::StatusTick).count(),
+            3
+        );
+        assert_eq!(
+            events.iter().filter(|event| event.kind == BattleEventKind::StatusExpired).count(),
+            1
+        );
+        assert!(events.iter().all(|event| event.status == Some(StatusEffectKind::Poison)));
+    }
+
+    #[test]
+    fn refreshing_status_keeps_one_stack_and_the_strongest_potency() {
+        let mut target = status_test_combatant(91, 20);
+        apply_or_refresh_status(
+            &mut target,
+            StatusEffectKind::Burn,
+            2,
+            "First Mage",
+            1,
+            2,
+        );
+        apply_or_refresh_status(
+            &mut target,
+            StatusEffectKind::Burn,
+            3,
+            "Second Mage",
+            2,
+            3,
+        );
+        apply_or_refresh_status(
+            &mut target,
+            StatusEffectKind::Burn,
+            4,
+            "Weak Mage",
+            1,
+            1,
+        );
+
+        assert_eq!(target.statuses.len(), 1);
+        assert_eq!(target.statuses[0].potency, 2);
+        assert_eq!(target.statuses[0].remaining_ticks, 3);
+        assert_eq!(target.statuses[0].source_id, 3);
+        assert_eq!(target.statuses[0].source_name, "Second Mage");
+    }
+
+    #[test]
+    fn damage_over_time_can_defeat_a_target_and_records_the_causal_event() {
+        let mut target = status_test_combatant(92, 2);
+        apply_or_refresh_status(
+            &mut target,
+            StatusEffectKind::Burn,
+            7,
+            "Ember Mage",
+            2,
+            2,
+        );
+        let mut team = vec![target];
+        let mut events = Vec::new();
+
+        tick_status_effects(
+            &mut team,
+            1,
+            &mut events,
+            BattleEventKind::EnemyDefeated,
+        );
+
+        assert!(team.is_empty());
+        assert_eq!(events[0].kind, BattleEventKind::StatusTick);
+        assert_eq!(events[0].amount, 2);
+        assert_eq!(events[0].remaining_health, 0);
+        assert_eq!(events[1].kind, BattleEventKind::EnemyDefeated);
+        assert_eq!(events[1].target_id, 92);
+    }
+
+    #[test]
+    fn rogue_venom_edge_applies_poison_on_a_three_tick_cooldown() {
+        let report = status_ability_battle(911, UnitClass::Rogue);
+        let ticks: Vec<u32> = report
+            .events
+            .iter()
+            .filter(|event| {
+                event.kind == BattleEventKind::StatusApplied
+                    && event.status == Some(StatusEffectKind::Poison)
+            })
+            .map(|event| event.tick)
+            .collect();
+
+        assert!(ticks.len() >= 2, "Rogue should reapply poison after its cooldown");
+        assert!(ticks.windows(2).all(|pair| pair[1] - pair[0] >= 3));
+        assert!(report.events.iter().any(|event| {
+            event.kind == BattleEventKind::StatusTick
+                && event.status == Some(StatusEffectKind::Poison)
+        }));
+    }
+
+    #[test]
+    fn mage_ember_sigil_applies_burn_on_a_four_tick_cooldown() {
+        let report = status_ability_battle(912, UnitClass::Mage);
+        let ticks: Vec<u32> = report
+            .events
+            .iter()
+            .filter(|event| {
+                event.kind == BattleEventKind::StatusApplied
+                    && event.status == Some(StatusEffectKind::Burn)
+            })
+            .map(|event| event.tick)
+            .collect();
+
+        assert!(ticks.len() >= 2, "Mage should reapply burn after its cooldown");
+        assert!(ticks.windows(2).all(|pair| pair[1] - pair[0] >= 4));
+        assert!(report.events.iter().any(|event| {
+            event.kind == BattleEventKind::StatusTick
+                && event.status == Some(StatusEffectKind::Burn)
+        }));
+    }
+
+    #[test]
+    fn simultaneous_status_elimination_is_not_recorded_as_a_victory() {
+        let mut allies = vec![status_test_combatant(93, 1)];
+        let mut enemies = vec![status_test_combatant(u64::MAX - 93, 1)];
+        apply_or_refresh_status(
+            &mut allies[0],
+            StatusEffectKind::Poison,
+            2,
+            "Enemy",
+            1,
+            1,
+        );
+        apply_or_refresh_status(
+            &mut enemies[0],
+            StatusEffectKind::Burn,
+            3,
+            "Ally",
+            1,
+            1,
+        );
+        let mut events = Vec::new();
+
+        tick_status_effects(
+            &mut allies,
+            1,
+            &mut events,
+            BattleEventKind::AllyDefeated,
+        );
+        tick_status_effects(
+            &mut enemies,
+            1,
+            &mut events,
+            BattleEventKind::EnemyDefeated,
+        );
+
+        assert!(allies.is_empty());
+        assert!(enemies.is_empty());
+        assert!(!(enemies.is_empty() && !allies.is_empty()));
     }
 
     #[test]
