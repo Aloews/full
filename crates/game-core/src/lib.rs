@@ -1035,7 +1035,7 @@ impl GameState {
                     target: target.name.clone(),
                     amount: damage,
                     remaining_health: remaining,
-                status: None,
+                    status: None,
                 });
                 if remaining == 0 {
                     events.push(BattleEvent {
@@ -1047,7 +1047,7 @@ impl GameState {
                         target: target.name.clone(),
                         amount: 0,
                         remaining_health: 0,
-                    status: None,
+                        status: None,
                     });
                     enemies.remove(target_index);
                 }
@@ -1121,7 +1121,7 @@ impl GameState {
                         target: splash_target.name.clone(),
                         amount: splash_damage.max(1),
                         remaining_health: splash_remaining,
-                    status: None,
+                        status: None,
                     });
                     if splash_remaining == 0 {
                         events.push(BattleEvent {
@@ -1133,7 +1133,7 @@ impl GameState {
                             target: splash_target.name,
                             amount: 0,
                             remaining_health: 0,
-                        status: None,
+                            status: None,
                         });
                         enemies.remove(splash_index);
                     }
@@ -1166,7 +1166,7 @@ impl GameState {
                             target: allies[ally_index].name.clone(),
                             amount: healed,
                             remaining_health: allies[ally_index].current_health,
-                        status: None,
+                            status: None,
                         });
                     }
                 }
@@ -1186,7 +1186,7 @@ impl GameState {
                             target: ally.name.clone(),
                             amount: granted,
                             remaining_health: ally.current_health,
-                        status: None,
+                            status: None,
                         });
                     }
                 }
@@ -1246,7 +1246,7 @@ impl GameState {
                         target: target.name.clone(),
                         amount: health_damage,
                         remaining_health: target.current_health,
-                    status: None,
+                        status: None,
                     });
                 }
                 if shield_absorbed > 0 {
@@ -1261,7 +1261,7 @@ impl GameState {
                         target: target.name.clone(),
                         amount: shield_absorbed,
                         remaining_health: target.current_health,
-                    status: None,
+                        status: None,
                     });
                 }
                 allies[target_index].current_health = allies[target_index]
@@ -1277,7 +1277,7 @@ impl GameState {
                     target: target.name.clone(),
                     amount: health_damage,
                     remaining_health: remaining,
-                status: None,
+                    status: None,
                 });
                 if remaining == 0 {
                     events.push(BattleEvent {
@@ -1289,15 +1289,14 @@ impl GameState {
                         target: target.name,
                         amount: 0,
                         remaining_health: 0,
-                    status: None,
+                        status: None,
                     });
                 }
             }
 
             allies.retain(|ally| ally.current_health > 0);
             for ally in &mut allies {
-                ally.ability_cooldown_remaining =
-                    ally.ability_cooldown_remaining.saturating_sub(1);
+                ally.ability_cooldown_remaining = ally.ability_cooldown_remaining.saturating_sub(1);
             }
             if allies.is_empty() || enemies.is_empty() {
                 break;
@@ -1369,7 +1368,7 @@ impl GameState {
             target: if victory { "Victory" } else { "Defeat" }.to_string(),
             amount: damage_taken,
             remaining_health: u32::from(self.hearts),
-        status: None,
+            status: None,
         });
         let report = BattleReport {
             wave: self.wave,
@@ -1884,7 +1883,11 @@ fn apply_or_refresh_status(
     potency: u32,
     duration_ticks: u8,
 ) {
-    if let Some(existing) = target.statuses.iter_mut().find(|effect| effect.kind == kind) {
+    if let Some(existing) = target
+        .statuses
+        .iter_mut()
+        .find(|effect| effect.kind == kind)
+    {
         existing.remaining_ticks = existing.remaining_ticks.max(duration_ticks);
         if potency > existing.potency {
             existing.potency = potency;
