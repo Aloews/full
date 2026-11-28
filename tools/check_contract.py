@@ -72,8 +72,8 @@ if "function playBattleReplay(report)" not in client:
     raise SystemExit("battle replay renderer is missing")
 if 'data-action="journey-choice"' not in client or "resolve_event" not in api:
     raise SystemExit("journey event choice flow is not connected")
-if "resolve_journey_event" not in api or "JourneyEventRequired" not in api:
-    raise SystemExit("journey event persistence or next-wave gate is missing")
+if "GameCommand::ResolveJourneyEvent" not in api or "JourneyEventRequired" not in api or "apply_command" not in api:
+    raise SystemExit("journey event persistence or next-wave gate is missing from the typed command API")
 
 ids = set(re.findall(r'id="([a-z0-9-]+)"', html))
 selectors = set(re.findall(r"\$\('([a-z0-9-]+)'\)", client))
