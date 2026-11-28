@@ -130,21 +130,43 @@ pub enum FormationRow {
     Back,
 }
 
-
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum GameCommand {
     Spin,
-    Nudge { column: usize, direction: i8 },
-    Absorb { target_id: u64, donor_id: u64 },
-    ChoosePromotion { unit_id: u64, choice: String },
-    ToggleLock { unit_id: u64 },
-    SetFormation { unit_id: u64, row: FormationRow, lane: u8 },
+    Nudge {
+        column: usize,
+        direction: i8,
+    },
+    Absorb {
+        target_id: u64,
+        donor_id: u64,
+    },
+    ChoosePromotion {
+        unit_id: u64,
+        choice: String,
+    },
+    ToggleLock {
+        unit_id: u64,
+    },
+    SetFormation {
+        unit_id: u64,
+        row: FormationRow,
+        lane: u8,
+    },
     Battle,
-    ResolveJourneyEvent { choice_index: usize },
-    ChooseRoute { index: usize },
-    ChooseCore { index: usize },
-    BuyItem { item: ItemKind },
+    ResolveJourneyEvent {
+        choice_index: usize,
+    },
+    ChooseRoute {
+        index: usize,
+    },
+    ChooseCore {
+        index: usize,
+    },
+    BuyItem {
+        item: ItemKind,
+    },
     NextWave,
 }
 
@@ -478,10 +500,11 @@ impl GameState {
         let before = self.clone();
         let result = match &command {
             GameCommand::Spin => self.spin().map(|_| ()),
-            GameCommand::Nudge { column, direction } => {
-                self.nudge(*column, *direction).map(|_| ())
-            }
-            GameCommand::Absorb { target_id, donor_id } => self.absorb(*target_id, *donor_id),
+            GameCommand::Nudge { column, direction } => self.nudge(*column, *direction).map(|_| ()),
+            GameCommand::Absorb {
+                target_id,
+                donor_id,
+            } => self.absorb(*target_id, *donor_id),
             GameCommand::ChoosePromotion { unit_id, choice } => {
                 self.choose_promotion(*unit_id, choice)
             }
@@ -2223,13 +2246,17 @@ mod tests {
         assert!(game.pending_event.is_some());
     }
 
-
     #[test]
     fn typed_command_history_replays_spin_and_nudge_exactly() {
         let mut game = run(801);
         game.apply_command(GameCommand::Spin).unwrap();
-        game.apply_command(GameCommand::Nudge { column: 1, direction: 1 }).unwrap();
-        let replayed = GameState::replay(game.seed, game.run_id.clone(), &game.command_history).unwrap();
+        game.apply_command(GameCommand::Nudge {
+            column: 1,
+            direction: 1,
+        })
+        .unwrap();
+        let replayed =
+            GameState::replay(game.seed, game.run_id.clone(), &game.command_history).unwrap();
         assert_eq!(replayed, game);
         assert_eq!(game.command_history.len(), 2);
     }
@@ -2239,13 +2266,16 @@ mod tests {
         let mut game = run(802);
         game.apply_command(GameCommand::Battle).unwrap();
         assert!(game.pending_event.is_some());
-        game.apply_command(GameCommand::ResolveJourneyEvent { choice_index: 0 }).unwrap();
+        game.apply_command(GameCommand::ResolveJourneyEvent { choice_index: 0 })
+            .unwrap();
         assert!(game.pending_route.is_some());
-        game.apply_command(GameCommand::ChooseRoute { index: 0 }).unwrap();
+        game.apply_command(GameCommand::ChooseRoute { index: 0 })
+            .unwrap();
         game.apply_command(GameCommand::NextWave).unwrap();
         game.apply_command(GameCommand::Battle).unwrap();
 
-        let replayed = GameState::replay(game.seed, game.run_id.clone(), &game.command_history).unwrap();
+        let replayed =
+            GameState::replay(game.seed, game.run_id.clone(), &game.command_history).unwrap();
         assert_eq!(replayed, game);
         assert_eq!(game.command_history.len(), 5);
     }
@@ -2255,16 +2285,20 @@ mod tests {
         let seed = (1..=256u64)
             .find(|seed| {
                 let mut candidate = run(*seed);
-                candidate.apply_command(GameCommand::Spin).is_ok()
-                    && candidate.units.len() >= 2
+                candidate.apply_command(GameCommand::Spin).is_ok() && candidate.units.len() >= 2
             })
             .expect("a bounded deterministic seed range should produce a recruit");
         let mut game = run(seed);
         game.apply_command(GameCommand::Spin).unwrap();
         let target_id = game.units[0].id;
         let donor_id = game.units[1].id;
-        game.apply_command(GameCommand::Absorb { target_id, donor_id }).unwrap();
-        let replayed = GameState::replay(game.seed, game.run_id.clone(), &game.command_history).unwrap();
+        game.apply_command(GameCommand::Absorb {
+            target_id,
+            donor_id,
+        })
+        .unwrap();
+        let replayed =
+            GameState::replay(game.seed, game.run_id.clone(), &game.command_history).unwrap();
         assert_eq!(replayed, game);
     }
 
@@ -2273,7 +2307,10 @@ mod tests {
         let mut game = run(803);
         let before = game.clone();
         assert_eq!(
-            game.apply_command(GameCommand::Nudge { column: 9, direction: 1 }),
+            game.apply_command(GameCommand::Nudge {
+                column: 9,
+                direction: 1
+            }),
             Err(GameError::InvalidNudge)
         );
         assert_eq!(game, before);
@@ -2284,7 +2321,10 @@ mod tests {
     fn replay_reports_the_first_invalid_command_index() {
         let commands = [
             GameCommand::Spin,
-            GameCommand::Nudge { column: 9, direction: -1 },
+            GameCommand::Nudge {
+                column: 9,
+                direction: -1,
+            },
         ];
         let result = GameState::replay(804, "replay-error", &commands);
         assert_eq!(result.unwrap_err(), (1, GameError::InvalidNudge));

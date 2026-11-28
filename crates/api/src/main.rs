@@ -410,7 +410,10 @@ async fn nudge(
     Json(body): Json<NudgeRequest>,
 ) -> Result<Json<GameState>, ApiError> {
     mutate_run(state, run_id, |game| {
-        game.apply_command(GameCommand::Nudge { column: body.column, direction: body.direction })
+        game.apply_command(GameCommand::Nudge {
+            column: body.column,
+            direction: body.direction,
+        })
     })
     .await
 }
@@ -421,7 +424,10 @@ async fn absorb(
     Json(body): Json<AbsorbRequest>,
 ) -> Result<Json<GameState>, ApiError> {
     mutate_run(state, run_id, |game| {
-        game.apply_command(GameCommand::Absorb { target_id: body.target_id, donor_id: body.donor_id })
+        game.apply_command(GameCommand::Absorb {
+            target_id: body.target_id,
+            donor_id: body.donor_id,
+        })
     })
     .await
 }
@@ -432,7 +438,10 @@ async fn promotion(
     Json(body): Json<PromotionRequest>,
 ) -> Result<Json<GameState>, ApiError> {
     mutate_run(state, run_id, |game| {
-        game.apply_command(GameCommand::ChoosePromotion { unit_id: body.unit_id, choice: body.choice })
+        game.apply_command(GameCommand::ChoosePromotion {
+            unit_id: body.unit_id,
+            choice: body.choice,
+        })
     })
     .await
 }
@@ -442,7 +451,12 @@ async fn toggle_lock(
     Path(run_id): Path<String>,
     Json(body): Json<UnitRequest>,
 ) -> Result<Json<GameState>, ApiError> {
-    mutate_run(state, run_id, |game| game.apply_command(GameCommand::ToggleLock { unit_id: body.unit_id })).await
+    mutate_run(state, run_id, |game| {
+        game.apply_command(GameCommand::ToggleLock {
+            unit_id: body.unit_id,
+        })
+    })
+    .await
 }
 
 async fn update_formation(
@@ -451,7 +465,11 @@ async fn update_formation(
     Json(body): Json<FormationRequest>,
 ) -> Result<Json<GameState>, ApiError> {
     mutate_run(state, run_id, |game| {
-        game.apply_command(GameCommand::SetFormation { unit_id: body.unit_id, row: body.row, lane: body.lane })
+        game.apply_command(GameCommand::SetFormation {
+            unit_id: body.unit_id,
+            row: body.row,
+            lane: body.lane,
+        })
     })
     .await
 }
@@ -460,7 +478,10 @@ async fn battle(
     State(state): State<AppState>,
     Path(run_id): Path<String>,
 ) -> Result<Json<GameState>, ApiError> {
-    mutate_run(state, run_id, |game| game.apply_command(GameCommand::Battle)).await
+    mutate_run(state, run_id, |game| {
+        game.apply_command(GameCommand::Battle)
+    })
+    .await
 }
 
 async fn resolve_event(
@@ -468,7 +489,12 @@ async fn resolve_event(
     Path(run_id): Path<String>,
     Json(body): Json<JourneyChoiceRequest>,
 ) -> Result<Json<GameState>, ApiError> {
-    mutate_run(state, run_id, |game| game.apply_command(GameCommand::ResolveJourneyEvent { choice_index: body.index })).await
+    mutate_run(state, run_id, |game| {
+        game.apply_command(GameCommand::ResolveJourneyEvent {
+            choice_index: body.index,
+        })
+    })
+    .await
 }
 
 async fn choose_route(
@@ -476,14 +502,20 @@ async fn choose_route(
     Path(run_id): Path<String>,
     Json(body): Json<JourneyChoiceRequest>,
 ) -> Result<Json<GameState>, ApiError> {
-    mutate_run(state, run_id, |game| game.apply_command(GameCommand::ChooseRoute { index: body.index })).await
+    mutate_run(state, run_id, |game| {
+        game.apply_command(GameCommand::ChooseRoute { index: body.index })
+    })
+    .await
 }
 
 async fn next_wave(
     State(state): State<AppState>,
     Path(run_id): Path<String>,
 ) -> Result<Json<GameState>, ApiError> {
-    mutate_run(state, run_id, |game| game.apply_command(GameCommand::NextWave)).await
+    mutate_run(state, run_id, |game| {
+        game.apply_command(GameCommand::NextWave)
+    })
+    .await
 }
 
 async fn choose_core(
@@ -491,7 +523,10 @@ async fn choose_core(
     Path(run_id): Path<String>,
     Json(body): Json<IndexRequest>,
 ) -> Result<Json<GameState>, ApiError> {
-    mutate_run(state, run_id, |game| game.apply_command(GameCommand::ChooseCore { index: body.index })).await
+    mutate_run(state, run_id, |game| {
+        game.apply_command(GameCommand::ChooseCore { index: body.index })
+    })
+    .await
 }
 
 async fn buy_item(
@@ -499,7 +534,10 @@ async fn buy_item(
     Path(run_id): Path<String>,
     Json(body): Json<ItemRequest>,
 ) -> Result<Json<GameState>, ApiError> {
-    mutate_run(state, run_id, |game| game.apply_command(GameCommand::BuyItem { item: body.item })).await
+    mutate_run(state, run_id, |game| {
+        game.apply_command(GameCommand::BuyItem { item: body.item })
+    })
+    .await
 }
 
 #[tokio::main]
