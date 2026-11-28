@@ -13,15 +13,30 @@ required_routes = {
     "/api/runs/{run_id}/absorb", "/api/runs/{run_id}/promotion", "/api/runs/{run_id}/lock",
     "/api/runs/{run_id}/battle", "/api/runs/{run_id}/next-wave", "/api/runs/{run_id}/core",
     "/api/runs/{run_id}/item", "/api/runs/{run_id}/event", "/api/runs/{run_id}/route",
-    "/api/runs/{run_id}/formation",
+    "/api/runs/{run_id}/formation", "/api/runs/{run_id}/replay",
 }
 missing_routes = sorted(required_routes - routes)
 if missing_routes:
     raise SystemExit(f"API route contract missing: {missing_routes}")
-for endpoint in ("spin", "nudge", "absorb", "promotion", "lock", "battle", "next-wave", "core", "item", "event", "route", "formation"):
+for endpoint in ("spin", "nudge", "absorb", "promotion", "lock", "battle", "next-wave", "core", "item", "event", "route", "formation", "replay"):
     if f"/{endpoint}" not in client:
         raise SystemExit(f"browser action missing API call suffix: /{endpoint}")
 
+
+
+core = (ROOT / "crates/game-core/src/lib.rs").read_text(encoding="utf-8")
+if "pub enum GameCommand" not in core or "pub fn apply_command" not in core:
+    raise SystemExit("typed game command dispatcher is missing")
+if "pub fn replay_record" not in core or "pub fn replay(record: &GameReplay)" not in core:
+    raise SystemExit("versioned deterministic replay is missing")
+if "pub command_history_complete: bool" not in core:
+    raise SystemExit("legacy command history completeness marker is missing")
+if 'data-action="export-replay"' not in client or "slotbound-" not in client:
+    raise SystemExit("player replay export control is missing")
+if "GameCommand::Spin" not in api or "GameCommand::Battle" not in api:
+    raise SystemExit("API mutations are not routed through typed commands")
+if 'route("/api/runs/{run_id}/replay", get(get_replay))' not in api:
+    raise SystemExit("replay export API route is missing")
 
 if 'data-action="route-choice"' not in client or "choose_route" not in api:
     raise SystemExit("branching route choice flow is not connected")
