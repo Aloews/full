@@ -121,7 +121,8 @@ The latest completed full CI run is [46000731001](https://github.com/Aloews/full
 
 ### S2 — Make runs strategic
 - [ ] Versioned Ruleset containing symbol weights, costs, unit data, enemy scaling, rewards and stage rules.
-- [ ] Deterministic command history and replay with canonical state hashes.
+- [x] Typed deterministic command history, ruleset-versioned replay records, replay verification and JSON export for complete current-version runs; legacy saves are explicitly marked non-replayable rather than fabricating missing history.
+- [ ] Add canonical state hashes and replay divergence diagnostics for long-run verification.
 - [ ] Monte Carlo simulator with seed ranges, sample sizes and uncertainty intervals.
 - [ ] Typed imprint slots, donor inheritance and promotion tree.
 - [ ] More reel tools (including Blast) with explicit charges, targets, costs and phase rules.
