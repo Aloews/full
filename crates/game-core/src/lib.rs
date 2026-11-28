@@ -218,6 +218,31 @@ pub struct BattleReport {
 
 #[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
+pub enum StatusEffectKind {
+    Poison,
+    Burn,
+}
+
+impl StatusEffectKind {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Poison => "Poison",
+            Self::Burn => "Burn",
+        }
+    }
+}
+
+#[derive(Clone, Debug)]
+struct ActiveStatusEffect {
+    kind: StatusEffectKind,
+    potency: u32,
+    remaining_ticks: u8,
+    source_id: u64,
+    source_name: String,
+}
+
+#[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
 pub enum BattleEventKind {
     AllyAttack,
     ShieldGranted,
@@ -228,6 +253,9 @@ pub enum BattleEventKind {
     UnitHealed,
     BossTelegraph,
     BattleEnded,
+    StatusApplied,
+    StatusTick,
+    StatusExpired,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
@@ -240,6 +268,8 @@ pub struct BattleEvent {
     pub target: String,
     pub amount: u32,
     pub remaining_health: u32,
+    #[serde(default)]
+    pub status: Option<StatusEffectKind>,
 }
 
 #[derive(Clone, Debug)]
@@ -251,6 +281,8 @@ struct Combatant {
     max_health: u32,
     current_health: u32,
     shield: u32,
+    statuses: Vec<ActiveStatusEffect>,
+    ability_cooldown_remaining: u8,
     row: FormationRow,
     lane: u8,
     stack: u8,
@@ -877,6 +909,8 @@ impl GameState {
                         .min(unit.health)
                         .max(1),
                     shield: 0,
+                    statuses: Vec::new(),
+                    ability_cooldown_remaining: 0,
                     row,
                     lane,
                     stack,
@@ -934,6 +968,21 @@ impl GameState {
                 break;
             }
             rounds = tick;
+            tick_status_effects(
+                &mut allies,
+                tick,
+                &mut events,
+                BattleEventKind::AllyDefeated,
+            );
+            tick_status_effects(
+                &mut enemies,
+                tick,
+                &mut events,
+                BattleEventKind::EnemyDefeated,
+            );
+            if allies.is_empty() || enemies.is_empty() {
+                break;
+            }
             allies.sort_by_key(|unit| (std::cmp::Reverse(unit.initiative), unit.id));
 
             for actor_index in 0..allies.len() {
@@ -986,6 +1035,7 @@ impl GameState {
                     target: target.name.clone(),
                     amount: damage,
                     remaining_health: remaining,
+                status: None,
                 });
                 if remaining == 0 {
                     events.push(BattleEvent {
@@ -997,8 +1047,48 @@ impl GameState {
                         target: target.name.clone(),
                         amount: 0,
                         remaining_health: 0,
+                    status: None,
                     });
                     enemies.remove(target_index);
+                }
+
+                if remaining > 0 {
+                    let ability = match actor.class {
+                        Some(UnitClass::Rogue) if actor.ability_cooldown_remaining == 0 => {
+                            Some((StatusEffectKind::Poison, 1u32, 3u8, 3u8))
+                        }
+                        Some(UnitClass::Mage) if actor.ability_cooldown_remaining == 0 => {
+                            Some((StatusEffectKind::Burn, 2u32, 2u8, 4u8))
+                        }
+                        _ => None,
+                    };
+
+                    if let Some((kind, potency, duration, cooldown)) = ability {
+                        if let Some(status_target) =
+                            enemies.iter_mut().find(|enemy| enemy.id == target.id)
+                        {
+                            apply_or_refresh_status(
+                                status_target,
+                                kind,
+                                actor.id,
+                                &actor.name,
+                                potency,
+                                duration,
+                            );
+                            events.push(BattleEvent {
+                                tick,
+                                kind: BattleEventKind::StatusApplied,
+                                actor_id: actor.id,
+                                target_id: status_target.id,
+                                actor: actor.name.clone(),
+                                target: status_target.name.clone(),
+                                amount: potency,
+                                remaining_health: status_target.current_health,
+                                status: Some(kind),
+                            });
+                            allies[actor_index].ability_cooldown_remaining = cooldown;
+                        }
+                    }
                 }
 
                 if actor.class == Some(UnitClass::Mage) && tick % 2 == 0 && !enemies.is_empty() {
@@ -1031,6 +1121,7 @@ impl GameState {
                         target: splash_target.name.clone(),
                         amount: splash_damage.max(1),
                         remaining_health: splash_remaining,
+                    status: None,
                     });
                     if splash_remaining == 0 {
                         events.push(BattleEvent {
@@ -1042,6 +1133,7 @@ impl GameState {
                             target: splash_target.name,
                             amount: 0,
                             remaining_health: 0,
+                        status: None,
                         });
                         enemies.remove(splash_index);
                     }
@@ -1074,6 +1166,7 @@ impl GameState {
                             target: allies[ally_index].name.clone(),
                             amount: healed,
                             remaining_health: allies[ally_index].current_health,
+                        status: None,
                         });
                     }
                 }
@@ -1093,6 +1186,7 @@ impl GameState {
                             target: ally.name.clone(),
                             amount: granted,
                             remaining_health: ally.current_health,
+                        status: None,
                         });
                     }
                 }
@@ -1152,6 +1246,7 @@ impl GameState {
                         target: target.name.clone(),
                         amount: health_damage,
                         remaining_health: target.current_health,
+                    status: None,
                     });
                 }
                 if shield_absorbed > 0 {
@@ -1166,6 +1261,7 @@ impl GameState {
                         target: target.name.clone(),
                         amount: shield_absorbed,
                         remaining_health: target.current_health,
+                    status: None,
                     });
                 }
                 allies[target_index].current_health = allies[target_index]
@@ -1181,6 +1277,7 @@ impl GameState {
                     target: target.name.clone(),
                     amount: health_damage,
                     remaining_health: remaining,
+                status: None,
                 });
                 if remaining == 0 {
                     events.push(BattleEvent {
@@ -1192,17 +1289,22 @@ impl GameState {
                         target: target.name,
                         amount: 0,
                         remaining_health: 0,
+                    status: None,
                     });
                 }
             }
 
             allies.retain(|ally| ally.current_health > 0);
+            for ally in &mut allies {
+                ally.ability_cooldown_remaining =
+                    ally.ability_cooldown_remaining.saturating_sub(1);
+            }
             if allies.is_empty() || enemies.is_empty() {
                 break;
             }
         }
 
-        let victory = enemies.is_empty();
+        let victory = enemies.is_empty() && !allies.is_empty();
         for unit in &mut self.units {
             if let Some(survivor) = allies.iter().find(|ally| ally.id == unit.id) {
                 unit.current_health = if survivor.current_health >= unit.health {
@@ -1267,6 +1369,7 @@ impl GameState {
             target: if victory { "Victory" } else { "Defeat" }.to_string(),
             amount: damage_taken,
             remaining_health: u32::from(self.hearts),
+        status: None,
         });
         let report = BattleReport {
             wave: self.wave,
@@ -1773,6 +1876,104 @@ impl GameState {
     }
 }
 
+fn apply_or_refresh_status(
+    target: &mut Combatant,
+    kind: StatusEffectKind,
+    source_id: u64,
+    source_name: &str,
+    potency: u32,
+    duration_ticks: u8,
+) {
+    if let Some(existing) = target.statuses.iter_mut().find(|effect| effect.kind == kind) {
+        existing.remaining_ticks = existing.remaining_ticks.max(duration_ticks);
+        if potency > existing.potency {
+            existing.potency = potency;
+            existing.source_id = source_id;
+            existing.source_name = source_name.to_string();
+        }
+        return;
+    }
+
+    target.statuses.push(ActiveStatusEffect {
+        kind,
+        potency,
+        remaining_ticks: duration_ticks,
+        source_id,
+        source_name: source_name.to_string(),
+    });
+}
+
+fn tick_status_effects(
+    team: &mut Vec<Combatant>,
+    tick: u32,
+    events: &mut Vec<BattleEvent>,
+    defeated_kind: BattleEventKind,
+) {
+    for unit in team.iter_mut() {
+        let active = std::mem::take(&mut unit.statuses);
+        let mut next_statuses = Vec::with_capacity(active.len());
+
+        for mut effect in active {
+            if unit.current_health == 0 {
+                break;
+            }
+
+            let before = unit.current_health;
+            let damage = before.min(effect.potency);
+            unit.current_health = before.saturating_sub(damage);
+            let source_label = format!("{} · {}", effect.source_name, effect.kind.label());
+
+            events.push(BattleEvent {
+                tick,
+                kind: BattleEventKind::StatusTick,
+                actor_id: effect.source_id,
+                target_id: unit.id,
+                actor: source_label.clone(),
+                target: unit.name.clone(),
+                amount: damage,
+                remaining_health: unit.current_health,
+                status: Some(effect.kind),
+            });
+
+            effect.remaining_ticks = effect.remaining_ticks.saturating_sub(1);
+            if unit.current_health == 0 {
+                events.push(BattleEvent {
+                    tick,
+                    kind: defeated_kind,
+                    actor_id: effect.source_id,
+                    target_id: unit.id,
+                    actor: source_label,
+                    target: unit.name.clone(),
+                    amount: 0,
+                    remaining_health: 0,
+                    status: Some(effect.kind),
+                });
+                break;
+            }
+
+            if effect.remaining_ticks == 0 {
+                events.push(BattleEvent {
+                    tick,
+                    kind: BattleEventKind::StatusExpired,
+                    actor_id: effect.source_id,
+                    target_id: unit.id,
+                    actor: source_label,
+                    target: unit.name.clone(),
+                    amount: 0,
+                    remaining_health: unit.current_health,
+                    status: Some(effect.kind),
+                });
+            } else {
+                next_statuses.push(effect);
+            }
+        }
+
+        unit.statuses = next_statuses;
+    }
+
+    team.retain(|unit| unit.current_health > 0);
+}
+
 fn apply_boss_gate_bonus(base_damage: u32, enabled: bool) -> u32 {
     if !enabled || base_damage == 0 {
         return base_damage;
@@ -1838,6 +2039,8 @@ fn build_enemy_party(wave: u32, boss_wave: bool, elite: bool) -> Vec<Combatant> 
                 max_health: base_health,
                 current_health: base_health,
                 shield: 0,
+                statuses: Vec::new(),
+                ability_cooldown_remaining: 0,
                 row: if boss || index % 2 == 0 {
                     FormationRow::Front
                 } else {
