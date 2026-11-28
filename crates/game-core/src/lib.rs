@@ -2278,8 +2278,7 @@ mod tests {
             direction: 1,
         })
         .unwrap();
-        let replayed =
-            GameState::replay(&game.replay_record().unwrap()).unwrap();
+        let replayed = GameState::replay(&game.replay_record().unwrap()).unwrap();
         assert_eq!(replayed, game);
         assert_eq!(game.command_history.len(), 2);
     }
@@ -2297,8 +2296,7 @@ mod tests {
         game.apply_command(GameCommand::NextWave).unwrap();
         game.apply_command(GameCommand::Battle).unwrap();
 
-        let replayed =
-            GameState::replay(&game.replay_record().unwrap()).unwrap();
+        let replayed = GameState::replay(&game.replay_record().unwrap()).unwrap();
         assert_eq!(replayed, game);
         assert_eq!(game.command_history.len(), 5);
     }
@@ -2320,8 +2318,7 @@ mod tests {
             donor_id,
         })
         .unwrap();
-        let replayed =
-            GameState::replay(&game.replay_record().unwrap()).unwrap();
+        let replayed = GameState::replay(&game.replay_record().unwrap()).unwrap();
         assert_eq!(replayed, game);
     }
 
@@ -2339,7 +2336,6 @@ mod tests {
         assert_eq!(game, before);
         assert!(game.command_history.is_empty());
     }
-
 
     #[test]
     fn replay_rejects_an_unknown_ruleset_version_before_running_commands() {
@@ -2364,7 +2360,12 @@ mod tests {
                 direction: -1,
             },
         ];
-        let result = GameState::replay(&GameReplay { seed: 804, run_id: "replay-error".to_string(), ruleset_version: CURRENT_RULESET_VERSION, commands: commands.to_vec() });
+        let result = GameState::replay(&GameReplay {
+            seed: 804,
+            run_id: "replay-error".to_string(),
+            ruleset_version: CURRENT_RULESET_VERSION,
+            commands: commands.to_vec(),
+        });
         assert_eq!(result.unwrap_err(), (1, GameError::InvalidNudge));
     }
 

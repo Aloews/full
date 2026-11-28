@@ -637,16 +637,26 @@ mod tests {
         let saved_after_spin: GameState = serde_json::from_slice(&bytes).unwrap();
         assert_eq!(saved_after_spin.spins_remaining, 5);
         assert_eq!(saved_after_spin.command_history.len(), 1);
-        let replay_response = router.clone().oneshot(
-            Request::builder()
-                .uri(format!("/api/runs/{}/replay", created.run_id))
-                .body(Body::empty())
-                .unwrap(),
-        ).await.unwrap();
+        let replay_response = router
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .uri(format!("/api/runs/{}/replay", created.run_id))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
         assert_eq!(replay_response.status(), StatusCode::OK);
         let replay: GameReplay = serde_json::from_slice(
-            &replay_response.into_body().collect().await.unwrap().to_bytes()
-        ).unwrap();
+            &replay_response
+                .into_body()
+                .collect()
+                .await
+                .unwrap()
+                .to_bytes(),
+        )
+        .unwrap();
         assert_eq!(replay.seed, created.seed);
         assert_eq!(replay.commands.len(), 1);
         assert_eq!(GameState::replay(&replay).unwrap(), saved_after_spin);
@@ -1028,12 +1038,16 @@ mod tests {
         assert_eq!(migrated.ruleset_version, 4);
         assert!(migrated.pending_event.is_some());
         assert!(!migrated.command_history_complete);
-        let replay = router.clone().oneshot(
-            Request::builder()
-                .uri("/api/runs/legacy-run/replay")
-                .body(Body::empty())
-                .unwrap(),
-        ).await.unwrap();
+        let replay = router
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .uri("/api/runs/legacy-run/replay")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
         assert_eq!(replay.status(), StatusCode::CONFLICT);
 
         let resolved = router
