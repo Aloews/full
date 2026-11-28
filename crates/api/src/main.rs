@@ -103,6 +103,7 @@ impl ApiError {
             GameError::JourneyRouteRequired => "journey_route_required",
             GameError::NoJourneyRoute => "no_journey_route",
             GameError::InvalidRouteChoice => "invalid_route_choice",
+            GameError::ReplayRulesetMismatch => "replay_ruleset_mismatch",
             GameError::InvalidItem => "invalid_item",
             GameError::InvalidFormationLane => "invalid_formation_lane",
         };
@@ -993,7 +994,7 @@ mod tests {
             unit.health = 100;
             unit.current_health = None;
         }
-        legacy.battle().unwrap();
+        legacy.apply_command(GameCommand::Battle).unwrap();
         assert_eq!(legacy.phase, slotbound_core::RunPhase::Intermission);
         let mut value = serde_json::to_value(&legacy).unwrap();
         let object = value.as_object_mut().unwrap();
