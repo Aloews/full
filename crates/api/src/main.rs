@@ -682,7 +682,7 @@ mod tests {
         fs::create_dir_all(&dir).unwrap();
 
         let mut legacy = GameState::new(701, "legacy-api-test");
-        legacy.battle().unwrap();
+        legacy.apply_command(GameCommand::Battle).unwrap();
         assert_eq!(legacy.phase, slotbound_core::RunPhase::Intermission);
 
         let mut value = serde_json::to_value(&legacy).unwrap();
