@@ -192,6 +192,26 @@ function setControlsDisabled(disabled) {
   });
 }
 
+
+async function exportReplay() {
+  if (!game || busy) return;
+  try {
+    const replay = await request(`/api/runs/${encodeURIComponent(game.run_id)}/replay`);
+    const blob = new Blob([JSON.stringify(replay, null, 2)], { type: 'application/json' });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = `slotbound-${game.seed}-replay.json`;
+    document.body.append(link);
+    link.click();
+    link.remove();
+    URL.revokeObjectURL(url);
+    notify('Deterministic replay exported.');
+  } catch (error) {
+    notify(error.message);
+  }
+}
+
 async function startRun() {
   busy = true;
   setControlsDisabled(true);
@@ -524,7 +544,9 @@ function renderStatus() {
     <div class="status-row"><span>Draws remaining</span><strong>${game.spins_remaining} / 6</strong></div>
     <div class="status-row"><span>Sigil shift</span><strong>${game.nudge_available ? 'READY' : 'USED'}</strong></div>
     <div class="status-row"><span>Items carried</span><strong>${game.items.length}</strong></div>
-    <div class="status-row"><span>Journey events</span><strong>${game.event_history?.length || 0}</strong></div>`;
+    <div class="status-row"><span>Journey events</span><strong>${game.event_history?.length || 0}</strong></div>
+    <div class="status-row"><span>Recorded commands</span><strong>${game.command_history?.length || 0}</strong></div>
+    <div class="status-row status-action"><span>Run replay</span><button class="button button-quiet button-small" data-action="export-replay" ${game.command_history_complete ? '' : 'disabled'}>${game.command_history_complete ? 'EXPORT JSON' : 'LEGACY SAVE'}</button></div>`;
   if (game.last_battle) {
     const b = game.last_battle;
     $('field-report').textContent = `${b.victory ? 'Victory' : 'Defeat'} on wave ${b.wave} after ${b.rounds || 0} rounds. ${game.units.length} allies remain. ${b.victory ? `Earned ${b.gold_awarded} gold.` : `Lost ${b.damage_taken} hearts.`}`;
@@ -560,6 +582,7 @@ document.addEventListener('click', (event) => {
   if (action === 'replay-battle' && game.last_battle) playBattleReplay(game.last_battle);
   if (action === 'skip-replay' && game.last_battle) { battleReplayToken += 1; paintBattlefield(game.last_battle); }
   if (action === 'buy') act('/item', { item: button.dataset.item });
+  if (action === 'export-replay') exportReplay();
 });
 
 $('spin').addEventListener('click', () => act('/spin'));
