@@ -619,7 +619,7 @@ impl GameState {
         true
     }
 
-    pub fn spin(&mut self) -> Result<SpinReport, GameError> {
+    fn spin(&mut self) -> Result<SpinReport, GameError> {
         self.ensure_preparation()?;
         if self.units.len() > self.unit_limit {
             return Err(GameError::UnitCapacityReached);
@@ -661,7 +661,7 @@ impl GameState {
         Ok(report)
     }
 
-    pub fn nudge(&mut self, column: usize, direction: i8) -> Result<SpinReport, GameError> {
+    fn nudge(&mut self, column: usize, direction: i8) -> Result<SpinReport, GameError> {
         self.ensure_preparation()?;
         if !self.nudge_available {
             return Err(GameError::NudgeSpent);
@@ -702,7 +702,7 @@ impl GameState {
         Ok(report)
     }
 
-    pub fn absorb(&mut self, target_id: u64, donor_id: u64) -> Result<(), GameError> {
+    fn absorb(&mut self, target_id: u64, donor_id: u64) -> Result<(), GameError> {
         self.ensure_management_phase()?;
         if target_id == donor_id {
             return Err(GameError::SameUnit);
@@ -747,7 +747,7 @@ impl GameState {
         Ok(())
     }
 
-    pub fn choose_promotion(&mut self, unit_id: u64, choice: &str) -> Result<(), GameError> {
+    fn choose_promotion(&mut self, unit_id: u64, choice: &str) -> Result<(), GameError> {
         self.ensure_management_phase()?;
         let unit = self
             .units
@@ -770,7 +770,7 @@ impl GameState {
         Ok(())
     }
 
-    pub fn toggle_lock(&mut self, unit_id: u64) -> Result<(), GameError> {
+    fn toggle_lock(&mut self, unit_id: u64) -> Result<(), GameError> {
         self.ensure_management_phase()?;
         let unit = self
             .units
@@ -781,7 +781,7 @@ impl GameState {
         Ok(())
     }
 
-    pub fn set_formation(
+    fn set_formation(
         &mut self,
         unit_id: u64,
         row: FormationRow,
@@ -801,7 +801,7 @@ impl GameState {
         Ok(())
     }
 
-    pub fn battle(&mut self) -> Result<BattleReport, GameError> {
+    fn battle(&mut self) -> Result<BattleReport, GameError> {
         self.ensure_preparation()?;
         let boss = self.wave % 5 == 0;
         let route = self.current_route;
@@ -1366,7 +1366,7 @@ impl GameState {
         }
     }
 
-    pub fn resolve_journey_event(&mut self, choice_index: usize) -> Result<(), GameError> {
+    fn resolve_journey_event(&mut self, choice_index: usize) -> Result<(), GameError> {
         if self.phase != RunPhase::Intermission {
             return Err(GameError::WrongPhase);
         }
@@ -1545,7 +1545,7 @@ impl GameState {
         selected
     }
 
-    pub fn choose_route(&mut self, index: usize) -> Result<(), GameError> {
+    fn choose_route(&mut self, index: usize) -> Result<(), GameError> {
         if self.phase != RunPhase::Intermission {
             return Err(GameError::WrongPhase);
         }
@@ -1598,7 +1598,7 @@ impl GameState {
         Ok(())
     }
 
-    pub fn choose_core(&mut self, index: usize) -> Result<(), GameError> {
+    fn choose_core(&mut self, index: usize) -> Result<(), GameError> {
         if self.phase != RunPhase::Intermission {
             return Err(GameError::WrongPhase);
         }
@@ -1615,7 +1615,7 @@ impl GameState {
         Ok(())
     }
 
-    pub fn buy_item(&mut self, item: ItemKind) -> Result<(), GameError> {
+    fn buy_item(&mut self, item: ItemKind) -> Result<(), GameError> {
         if self.phase != RunPhase::Intermission {
             return Err(GameError::WrongPhase);
         }
@@ -1636,7 +1636,7 @@ impl GameState {
         Ok(())
     }
 
-    pub fn next_wave(&mut self) -> Result<(), GameError> {
+    fn next_wave(&mut self) -> Result<(), GameError> {
         if self.phase != RunPhase::Intermission {
             return Err(GameError::WrongPhase);
         }
@@ -2338,6 +2338,21 @@ mod tests {
         );
         assert_eq!(game, before);
         assert!(game.command_history.is_empty());
+    }
+
+
+    #[test]
+    fn replay_rejects_an_unknown_ruleset_version_before_running_commands() {
+        let record = GameReplay {
+            seed: 805,
+            run_id: "ruleset-mismatch".to_string(),
+            ruleset_version: CURRENT_RULESET_VERSION.saturating_sub(1),
+            commands: vec![GameCommand::Spin],
+        };
+        assert_eq!(
+            GameState::replay(&record).unwrap_err(),
+            (0, GameError::ReplayRulesetMismatch)
+        );
     }
 
     #[test]
