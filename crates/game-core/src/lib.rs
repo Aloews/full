@@ -130,6 +130,24 @@ pub enum FormationRow {
     Back,
 }
 
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum GameCommand {
+    Spin,
+    Nudge { column: usize, direction: i8 },
+    Absorb { target_id: u64, donor_id: u64 },
+    ChoosePromotion { unit_id: u64, choice: String },
+    ToggleLock { unit_id: u64 },
+    SetFormation { unit_id: u64, row: FormationRow, lane: u8 },
+    Battle,
+    ResolveJourneyEvent { choice_index: usize },
+    ChooseRoute { index: usize },
+    ChooseCore { index: usize },
+    BuyItem { item: ItemKind },
+    NextWave,
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
 pub struct CombatantSnapshot {
     pub id: u64,
@@ -356,6 +374,8 @@ pub struct GameState {
     pub current_route: Option<RouteNodeKind>,
     #[serde(default)]
     pub route_history: Vec<RouteResolution>,
+    #[serde(default)]
+    pub command_history: Vec<GameCommand>,
     pub core_offer: Option<[CoreKind; 3]>,
     next_unit_id: u64,
     rng_state: u64,
@@ -436,6 +456,7 @@ impl GameState {
             pending_route: None,
             current_route: None,
             route_history: Vec::new(),
+            command_history: Vec::new(),
             core_offer: None,
             next_unit_id: 1,
             rng_state: if seed == 0 {
@@ -451,6 +472,56 @@ impl GameState {
 
     pub fn spin_cost(&self) -> u32 {
         100 + u32::from(self.spins_used) * 50
+    }
+
+    pub fn apply_command(&mut self, command: GameCommand) -> Result<(), GameError> {
+        let before = self.clone();
+        let result = match &command {
+            GameCommand::Spin => self.spin().map(|_| ()),
+            GameCommand::Nudge { column, direction } => {
+                self.nudge(*column, *direction).map(|_| ())
+            }
+            GameCommand::Absorb { target_id, donor_id } => self.absorb(*target_id, *donor_id),
+            GameCommand::ChoosePromotion { unit_id, choice } => {
+                self.choose_promotion(*unit_id, choice)
+            }
+            GameCommand::ToggleLock { unit_id } => self.toggle_lock(*unit_id),
+            GameCommand::SetFormation { unit_id, row, lane } => {
+                self.set_formation(*unit_id, *row, *lane)
+            }
+            GameCommand::Battle => self.battle().map(|_| ()),
+            GameCommand::ResolveJourneyEvent { choice_index } => {
+                self.resolve_journey_event(*choice_index)
+            }
+            GameCommand::ChooseRoute { index } => self.choose_route(*index),
+            GameCommand::ChooseCore { index } => self.choose_core(*index),
+            GameCommand::BuyItem { item } => self.buy_item(*item),
+            GameCommand::NextWave => self.next_wave(),
+        };
+
+        match result {
+            Ok(()) => {
+                self.command_history.push(command);
+                Ok(())
+            }
+            Err(error) => {
+                *self = before;
+                Err(error)
+            }
+        }
+    }
+
+    pub fn replay(
+        seed: u64,
+        run_id: impl Into<String>,
+        commands: &[GameCommand],
+    ) -> Result<Self, (usize, GameError)> {
+        let mut game = Self::new(seed, run_id);
+        for (index, command) in commands.iter().cloned().enumerate() {
+            game.apply_command(command)
+                .map_err(|error| (index, error))?;
+        }
+        Ok(game)
     }
 
     pub fn migrate_legacy_state(&mut self) -> bool {
@@ -2150,6 +2221,73 @@ mod tests {
         assert_eq!(game.gold, gold_before);
         assert_eq!(game.units.len(), game.unit_limit);
         assert!(game.pending_event.is_some());
+    }
+
+
+    #[test]
+    fn typed_command_history_replays_spin_and_nudge_exactly() {
+        let mut game = run(801);
+        game.apply_command(GameCommand::Spin).unwrap();
+        game.apply_command(GameCommand::Nudge { column: 1, direction: 1 }).unwrap();
+        let replayed = GameState::replay(game.seed, game.run_id.clone(), &game.command_history).unwrap();
+        assert_eq!(replayed, game);
+        assert_eq!(game.command_history.len(), 2);
+    }
+
+    #[test]
+    fn typed_command_history_replays_battle_event_route_and_wave_progression() {
+        let mut game = run(802);
+        game.apply_command(GameCommand::Battle).unwrap();
+        assert!(game.pending_event.is_some());
+        game.apply_command(GameCommand::ResolveJourneyEvent { choice_index: 0 }).unwrap();
+        assert!(game.pending_route.is_some());
+        game.apply_command(GameCommand::ChooseRoute { index: 0 }).unwrap();
+        game.apply_command(GameCommand::NextWave).unwrap();
+        game.apply_command(GameCommand::Battle).unwrap();
+
+        let replayed = GameState::replay(game.seed, game.run_id.clone(), &game.command_history).unwrap();
+        assert_eq!(replayed, game);
+        assert_eq!(game.command_history.len(), 5);
+    }
+
+    #[test]
+    fn typed_command_history_replays_absorption_after_a_seeded_recruitment() {
+        let seed = (1..=256u64)
+            .find(|seed| {
+                let mut candidate = run(*seed);
+                candidate.apply_command(GameCommand::Spin).is_ok()
+                    && candidate.units.len() >= 2
+            })
+            .expect("a bounded deterministic seed range should produce a recruit");
+        let mut game = run(seed);
+        game.apply_command(GameCommand::Spin).unwrap();
+        let target_id = game.units[0].id;
+        let donor_id = game.units[1].id;
+        game.apply_command(GameCommand::Absorb { target_id, donor_id }).unwrap();
+        let replayed = GameState::replay(game.seed, game.run_id.clone(), &game.command_history).unwrap();
+        assert_eq!(replayed, game);
+    }
+
+    #[test]
+    fn invalid_typed_command_is_atomic_and_not_recorded() {
+        let mut game = run(803);
+        let before = game.clone();
+        assert_eq!(
+            game.apply_command(GameCommand::Nudge { column: 9, direction: 1 }),
+            Err(GameError::InvalidNudge)
+        );
+        assert_eq!(game, before);
+        assert!(game.command_history.is_empty());
+    }
+
+    #[test]
+    fn replay_reports_the_first_invalid_command_index() {
+        let commands = [
+            GameCommand::Spin,
+            GameCommand::Nudge { column: 9, direction: -1 },
+        ];
+        let result = GameState::replay(804, "replay-error", &commands);
+        assert_eq!(result.unwrap_err(), (1, GameError::InvalidNudge));
     }
 
     #[test]
