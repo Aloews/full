@@ -990,16 +990,25 @@ mod tests {
             "blast_available": true
         });
 
-        let game: GameState = serde_json::from_value(legacy)
-            .expect("legacy Slotbound save should deserialize");
+        let game: GameState =
+            serde_json::from_value(legacy).expect("legacy Slotbound save should deserialize");
 
         assert_eq!(game.board[0][0], UnitClass::Guardian);
         assert_eq!(game.board[0][1], UnitClass::Beast);
         assert_eq!(game.board[0][2], UnitClass::Cleric);
         assert_eq!(game.board[1][0], UnitClass::Rogue);
         assert_eq!(game.units[0].class, UnitClass::Guardian);
-        assert_eq!(game.last_spin.as_ref().unwrap().wins[0].class, UnitClass::Rogue);
-        assert!(game.last_battle.as_ref().unwrap().legacy_fields.contains_key("events"));
+        assert_eq!(
+            game.last_spin.as_ref().unwrap().wins[0].class,
+            UnitClass::Rogue
+        );
+        assert!(
+            game.last_battle
+                .as_ref()
+                .unwrap()
+                .legacy_fields
+                .contains_key("events")
+        );
         assert!(game.units[0].legacy_fields.contains_key("armor"));
         assert!(game.units[0].legacy_fields.contains_key("position"));
         assert!(game.legacy_fields.contains_key("blast_available"));
@@ -1014,9 +1023,8 @@ mod tests {
         assert_eq!(saved["last_battle"]["enemies_defeated"], 3);
         assert_eq!(saved["board"][0][1], "beast");
 
-        let reloaded: GameState = serde_json::from_value(saved)
-            .expect("normalized legacy state should reload");
+        let reloaded: GameState =
+            serde_json::from_value(saved).expect("normalized legacy state should reload");
         assert_eq!(reloaded, game);
     }
-
 }
