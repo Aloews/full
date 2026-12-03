@@ -907,9 +907,9 @@ mod tests {
     }
     #[test]
     fn legacy_saved_runs_deserialize_and_preserve_unrecognized_state() {
-        let legacy = serde_json::json!({
+        let legacy = r#"{
             "run_id": "legacy-slotbound-run",
-            "seed": 20261126_u64,
+            "seed": 20261126,
             "wave": 2,
             "phase": "preparation",
             "gold": 725,
@@ -986,12 +986,11 @@ mod tests {
             },
             "core_offer": ["fortune", "might", "command"],
             "next_unit_id": 2,
-            "rng_state": 123456789_u64,
+            "rng_state": 123456789,
             "blast_available": true
-        });
-
+        }"#;
         let game: GameState =
-            serde_json::from_value(legacy).expect("legacy Slotbound save should deserialize");
+            serde_json::from_str(legacy).expect("legacy Slotbound save should deserialize");
 
         assert_eq!(game.board[0][0], UnitClass::Guardian);
         assert_eq!(game.board[0][1], UnitClass::Beast);
