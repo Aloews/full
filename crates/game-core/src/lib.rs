@@ -1,4 +1,6 @@
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
+use std::collections::BTreeMap;
 use thiserror::Error;
 
 pub const BOARD_SIZE: usize = 3;
@@ -16,11 +18,17 @@ pub const LINES: [[(usize, usize); 3]; 8] = [
 #[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq, Hash)]
 #[serde(rename_all = "snake_case")]
 pub enum UnitClass {
+    // Older persisted campaigns used these names. Map them to the current
+    // archetypes whose promotion paths and combat roles are equivalent.
+    #[serde(alias = "warrior")]
     Guardian,
     Archer,
     Mage,
+    #[serde(alias = "spearman")]
     Cleric,
+    #[serde(alias = "duelist")]
     Rogue,
+    #[serde(alias = "cavalry")]
     Beast,
 }
 
@@ -98,6 +106,10 @@ pub struct Unit {
     pub pending_promotion: bool,
     pub promotion_options: [String; 2],
     pub locked: bool,
+    // Preserve fields owned by older rulesets (armor, position, faction,
+    // rarity, movement/combat metadata) when a legacy run is read and saved.
+    #[serde(flatten, default)]
+    legacy_fields: BTreeMap<String, Value>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
@@ -125,6 +137,9 @@ pub struct BattleReport {
     pub victory: bool,
     pub damage_taken: u32,
     pub gold_awarded: u32,
+    // Older battle reports included tick/event timelines and encounter stats.
+    #[serde(flatten, default)]
+    legacy_fields: BTreeMap<String, Value>,
 }
 
 #[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)]
@@ -209,6 +224,10 @@ pub struct GameState {
     pub core_offer: Option<[CoreKind; 3]>,
     next_unit_id: u64,
     rng_state: u64,
+    // Preserve top-level data introduced by older rulesets (for example
+    // blast_available) rather than silently deleting it on the next save.
+    #[serde(flatten, default)]
+    legacy_fields: BTreeMap<String, Value>,
 }
 
 #[derive(Debug, Error, PartialEq, Eq)]
@@ -274,6 +293,7 @@ impl GameState {
             } else {
                 seed
             },
+            legacy_fields: BTreeMap::new(),
         };
         let starter = state.spawn_unit(UnitClass::Guardian);
         state.units.push(starter);
@@ -527,6 +547,7 @@ impl GameState {
             victory,
             damage_taken,
             gold_awarded,
+            legacy_fields: BTreeMap::new(),
         };
         self.last_battle = Some(report.clone());
         Ok(report)
@@ -627,6 +648,7 @@ impl GameState {
             pending_promotion: false,
             promotion_options: [options[0].to_string(), options[1].to_string()],
             locked: false,
+            legacy_fields: BTreeMap::new(),
         }
     }
 
@@ -883,4 +905,118 @@ mod tests {
         game.choose_core(0).unwrap();
         assert!(game.next_wave().is_ok());
     }
+    #[test]
+    fn legacy_saved_runs_deserialize_and_preserve_unrecognized_state() {
+        let legacy = serde_json::json!({
+            "run_id": "legacy-slotbound-run",
+            "seed": 20261126_u64,
+            "wave": 2,
+            "phase": "preparation",
+            "gold": 725,
+            "hearts": 4,
+            "unit_limit": 5,
+            "spins_remaining": 3,
+            "spins_used": 3,
+            "next_spin_cost": 250,
+            "shop_prices": [100, 100, 75],
+            "ruleset_version": 2,
+            "nudge_available": true,
+            "board": [
+                ["warrior", "cavalry", "spearman"],
+                ["duelist", "mage", "archer"],
+                ["guardian", "beast", "rogue"]
+            ],
+            "units": [{
+                "id": 1,
+                "class": "warrior",
+                "level": 2,
+                "absorb_level": 1,
+                "attack": 7,
+                "health": 25,
+                "imprint": "Fortify",
+                "promotion": null,
+                "pending_promotion": false,
+                "promotion_options": ["Warden", "Bulwark"],
+                "locked": false,
+                "armor": 3,
+                "faction": "forest",
+                "rarity": "common",
+                "position": {"x": 1, "y": 2},
+                "current_health": 24,
+                "attack_range": 1,
+                "attack_speed": 14,
+                "crit_chance": 5,
+                "move_speed": 3,
+                "imprint_slots": []
+            }],
+            "cores": [],
+            "items": [],
+            "last_spin": {
+                "cost": 100,
+                "board": [
+                    ["warrior", "warrior", "warrior"],
+                    ["mage", "mage", "mage"],
+                    ["archer", "archer", "archer"]
+                ],
+                "wins": [{"line": 0, "class": "duelist", "unit_id": 1}],
+                "jackpot": false,
+                "gold_awarded": 12
+            },
+            "last_battle": {
+                "wave": 1,
+                "boss": false,
+                "army_power": 42,
+                "enemy_power": 30,
+                "victory": true,
+                "damage_taken": 1,
+                "gold_awarded": 15,
+                "enemies_defeated": 3,
+                "wave_kind": "normal",
+                "survivors": 1,
+                "leaks": 0,
+                "ticks": 3,
+                "events": [{
+                    "kind": "attack",
+                    "tick": 1,
+                    "actor_id": 1,
+                    "target_id": 2,
+                    "amount": 5,
+                    "position": {"x": 1, "y": 2}
+                }]
+            },
+            "core_offer": ["fortune", "might", "command"],
+            "next_unit_id": 2,
+            "rng_state": 123456789_u64,
+            "blast_available": true
+        });
+
+        let game: GameState = serde_json::from_value(legacy)
+            .expect("legacy Slotbound save should deserialize");
+
+        assert_eq!(game.board[0][0], UnitClass::Guardian);
+        assert_eq!(game.board[0][1], UnitClass::Beast);
+        assert_eq!(game.board[0][2], UnitClass::Cleric);
+        assert_eq!(game.board[1][0], UnitClass::Rogue);
+        assert_eq!(game.units[0].class, UnitClass::Guardian);
+        assert_eq!(game.last_spin.as_ref().unwrap().wins[0].class, UnitClass::Rogue);
+        assert!(game.last_battle.as_ref().unwrap().legacy_fields.contains_key("events"));
+        assert!(game.units[0].legacy_fields.contains_key("armor"));
+        assert!(game.units[0].legacy_fields.contains_key("position"));
+        assert!(game.legacy_fields.contains_key("blast_available"));
+
+        // The API serializes the whole GameState after a mutation. Verify
+        // legacy fields survive that read/serialize/reload cycle.
+        let saved = serde_json::to_value(&game).expect("legacy state should serialize");
+        assert_eq!(saved["blast_available"], true);
+        assert_eq!(saved["units"][0]["armor"], 3);
+        assert_eq!(saved["units"][0]["position"]["x"], 1);
+        assert_eq!(saved["last_battle"]["events"][0]["kind"], "attack");
+        assert_eq!(saved["last_battle"]["enemies_defeated"], 3);
+        assert_eq!(saved["board"][0][1], "beast");
+
+        let reloaded: GameState = serde_json::from_value(saved)
+            .expect("normalized legacy state should reload");
+        assert_eq!(reloaded, game);
+    }
+
 }
