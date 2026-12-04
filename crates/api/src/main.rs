@@ -63,7 +63,12 @@ impl ApiError {
             | GameError::WrongPhase
             | GameError::NoSpins
             | GameError::NudgeSpent
-            | GameError::CoreChoiceRequired => StatusCode::CONFLICT,
+            | GameError::CoreChoiceRequired
+            | GameError::JourneyEventRequired
+            | GameError::NoJourneyEvent
+            | GameError::JourneyRouteRequired
+            | GameError::NoJourneyRoute
+            | GameError::PromotionChoiceRequired => StatusCode::CONFLICT,
             GameError::NotEnoughGold | GameError::UnitCapacityReached | GameError::InvalidNudge => {
                 StatusCode::UNPROCESSABLE_ENTITY
             }
@@ -83,8 +88,15 @@ impl ApiError {
             GameError::TargetLocked => "target_locked",
             GameError::DonorLocked => "donor_locked",
             GameError::InvalidPromotion => "invalid_promotion",
+            GameError::PromotionChoiceRequired => "promotion_choice_required",
             GameError::InvalidCoreChoice => "invalid_core_choice",
             GameError::CoreChoiceRequired => "core_choice_required",
+            GameError::JourneyEventRequired => "journey_event_required",
+            GameError::NoJourneyEvent => "no_journey_event",
+            GameError::InvalidJourneyChoice => "invalid_journey_choice",
+            GameError::JourneyRouteRequired => "journey_route_required",
+            GameError::NoJourneyRoute => "no_journey_route",
+            GameError::InvalidRouteChoice => "invalid_route_choice",
             GameError::InvalidItem => "invalid_item",
         };
         Self {
@@ -132,6 +144,10 @@ struct ItemRequest {
     item: ItemKind,
 }
 #[derive(Deserialize)]
+struct JourneyChoiceRequest {
+    index: usize,
+}
+#[derive(Deserialize)]
 struct UnitRequest {
     unit_id: u64,
 }
@@ -149,7 +165,8 @@ fn app_state(data_dir: PathBuf, pool: Option<PgPool>) -> AppState {
                     .ok()
                     .and_then(|bytes| serde_json::from_slice::<GameState>(&bytes).ok())
                 {
-                    Some(game) => {
+                    Some(mut game) => {
+                        game.migrate_legacy_state();
                         runs.insert(game.run_id.clone(), game);
                     }
                     None => eprintln!("Skipping unreadable Slotbound save: {}", path.display()),
@@ -197,7 +214,6 @@ pub fn app() -> Router {
 }
 
 #[cfg(test)]
-#[cfg(test)]
 fn app_with_data_dir(data_dir: PathBuf) -> Router {
     app_with_storage(data_dir, None)
 }
@@ -207,6 +223,7 @@ fn app_with_storage(data_dir: PathBuf, pool: Option<PgPool>) -> Router {
         .route("/", get(index))
         .route("/app.js", get(javascript))
         .route("/style.css", get(stylesheet))
+        .route("/pixel.css", get(pixel_stylesheet))
         .route("/healthz", get(health))
         .route("/api/runs", post(create_run))
         .route("/api/runs/{run_id}", get(get_run))
@@ -216,6 +233,8 @@ fn app_with_storage(data_dir: PathBuf, pool: Option<PgPool>) -> Router {
         .route("/api/runs/{run_id}/promotion", post(promotion))
         .route("/api/runs/{run_id}/lock", post(toggle_lock))
         .route("/api/runs/{run_id}/battle", post(battle))
+        .route("/api/runs/{run_id}/event", post(resolve_event))
+        .route("/api/runs/{run_id}/route", post(choose_route))
         .route("/api/runs/{run_id}/next-wave", post(next_wave))
         .route("/api/runs/{run_id}/core", post(choose_core))
         .route("/api/runs/{run_id}/item", post(buy_item))
@@ -255,6 +274,7 @@ where
                 .await
                 .map_err(|_| ApiError::database())?;
         let mut game = stored.map(|row| row.0).ok_or_else(ApiError::not_found)?;
+        game.migrate_legacy_state();
 
         mutation(&mut game).map_err(ApiError::from_game)?;
 
@@ -275,7 +295,9 @@ where
     let mut runs = state.runs.write().await;
     let game = runs.get_mut(&run_id).ok_or_else(ApiError::not_found)?;
     let previous = game.clone();
+    game.migrate_legacy_state();
     if let Err(error) = mutation(game) {
+        *game = previous;
         return Err(ApiError::from_game(error));
     }
     if save_game(&state.data_dir, game).await.is_err() {
@@ -301,6 +323,13 @@ async fn stylesheet() -> Response {
     (
         [(axum::http::header::CONTENT_TYPE, "text/css; charset=utf-8")],
         include_str!("../../../web/style.css"),
+    )
+        .into_response()
+}
+async fn pixel_stylesheet() -> Response {
+    (
+        [(axum::http::header::CONTENT_TYPE, "text/css; charset=utf-8")],
+        include_str!("../../../web/pixel.css"),
     )
         .into_response()
 }
@@ -366,19 +395,20 @@ async fn get_run(
                 .fetch_optional(pool)
                 .await
                 .map_err(|_| ApiError::database())?;
-        return stored
-            .map(|row| Json(row.0))
-            .ok_or_else(ApiError::not_found);
+        let mut game = stored.map(|row| row.0).ok_or_else(ApiError::not_found)?;
+        game.migrate_legacy_state();
+        return Ok(Json(game));
     }
 
-    state
+    let mut game = state
         .runs
         .read()
         .await
         .get(&run_id)
         .cloned()
-        .map(Json)
-        .ok_or_else(ApiError::not_found)
+        .ok_or_else(ApiError::not_found)?;
+    game.migrate_legacy_state();
+    Ok(Json(game))
 }
 async fn spin(
     State(state): State<AppState>,
@@ -433,6 +463,22 @@ async fn battle(
     Path(run_id): Path<String>,
 ) -> Result<Json<GameState>, ApiError> {
     mutate_run(state, run_id, |game| game.battle().map(|_| ())).await
+}
+
+async fn resolve_event(
+    State(state): State<AppState>,
+    Path(run_id): Path<String>,
+    Json(body): Json<JourneyChoiceRequest>,
+) -> Result<Json<GameState>, ApiError> {
+    mutate_run(state, run_id, |game| game.resolve_journey_event(body.index)).await
+}
+
+async fn choose_route(
+    State(state): State<AppState>,
+    Path(run_id): Path<String>,
+    Json(body): Json<JourneyChoiceRequest>,
+) -> Result<Json<GameState>, ApiError> {
+    mutate_run(state, run_id, |game| game.choose_route(body.index)).await
 }
 
 async fn next_wave(
@@ -558,6 +604,287 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(response.status(), StatusCode::OK);
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[tokio::test]
+    async fn journey_event_choice_is_saved_and_cannot_be_replayed() {
+        let dir = std::env::temp_dir().join(format!("slotbound-api-event-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        let router = app_with_data_dir(dir.clone());
+        let mut exercised = false;
+        for seed in 1..=64u64 {
+            let created = router
+                .clone()
+                .oneshot(
+                    Request::builder()
+                        .method("POST")
+                        .uri("/api/runs")
+                        .header(header::CONTENT_TYPE, "application/json")
+                        .body(Body::from(format!(r#"{{"seed":{seed}}}"#)))
+                        .unwrap(),
+                )
+                .await
+                .unwrap();
+            assert_eq!(created.status(), StatusCode::OK);
+            let created: GameState =
+                serde_json::from_slice(&created.into_body().collect().await.unwrap().to_bytes())
+                    .unwrap();
+            let battled = router
+                .clone()
+                .oneshot(
+                    Request::builder()
+                        .method("POST")
+                        .uri(format!("/api/runs/{}/battle", created.run_id))
+                        .body(Body::empty())
+                        .unwrap(),
+                )
+                .await
+                .unwrap();
+            assert_eq!(battled.status(), StatusCode::OK);
+            let battled: GameState =
+                serde_json::from_slice(&battled.into_body().collect().await.unwrap().to_bytes())
+                    .unwrap();
+            if battled.pending_event.is_none() {
+                continue;
+            }
+
+            let event_uri = format!("/api/runs/{}/event", created.run_id);
+            let resolved = router
+                .clone()
+                .oneshot(
+                    Request::builder()
+                        .method("POST")
+                        .uri(&event_uri)
+                        .header(header::CONTENT_TYPE, "application/json")
+                        .body(Body::from(r#"{"index":1}"#))
+                        .unwrap(),
+                )
+                .await
+                .unwrap();
+            assert_eq!(resolved.status(), StatusCode::OK);
+            let saved: GameState =
+                serde_json::from_slice(&resolved.into_body().collect().await.unwrap().to_bytes())
+                    .unwrap();
+            assert!(saved.pending_event.is_none());
+            assert_eq!(saved.event_history.len(), 1);
+
+            let replay = router
+                .clone()
+                .oneshot(
+                    Request::builder()
+                        .method("POST")
+                        .uri(&event_uri)
+                        .header(header::CONTENT_TYPE, "application/json")
+                        .body(Body::from(r#"{"index":1}"#))
+                        .unwrap(),
+                )
+                .await
+                .unwrap();
+            assert_eq!(replay.status(), StatusCode::CONFLICT);
+            let restored = app_with_data_dir(dir.clone())
+                .oneshot(
+                    Request::builder()
+                        .uri(format!("/api/runs/{}", created.run_id))
+                        .body(Body::empty())
+                        .unwrap(),
+                )
+                .await
+                .unwrap();
+            assert_eq!(restored.status(), StatusCode::OK);
+            let restored: GameState =
+                serde_json::from_slice(&restored.into_body().collect().await.unwrap().to_bytes())
+                    .unwrap();
+            assert_eq!(restored.event_history, saved.event_history);
+            assert!(restored.pending_route.is_some());
+            let route_uri = format!("/api/runs/{}/route", created.run_id);
+            let selected = router
+                .clone()
+                .oneshot(
+                    Request::builder()
+                        .method("POST")
+                        .uri(&route_uri)
+                        .header(header::CONTENT_TYPE, "application/json")
+                        .body(Body::from(r#"{"index":0}"#))
+                        .unwrap(),
+                )
+                .await
+                .unwrap();
+            assert_eq!(selected.status(), StatusCode::OK);
+            let selected: GameState =
+                serde_json::from_slice(&selected.into_body().collect().await.unwrap().to_bytes())
+                    .unwrap();
+            assert!(selected.pending_route.is_none());
+            assert_eq!(selected.route_history.len(), 1);
+            let route_replay = router
+                .clone()
+                .oneshot(
+                    Request::builder()
+                        .method("POST")
+                        .uri(&route_uri)
+                        .header(header::CONTENT_TYPE, "application/json")
+                        .body(Body::from(r#"{"index":0}"#))
+                        .unwrap(),
+                )
+                .await
+                .unwrap();
+            assert_eq!(route_replay.status(), StatusCode::CONFLICT);
+            let restored_after_route = app_with_data_dir(dir.clone())
+                .oneshot(
+                    Request::builder()
+                        .uri(format!("/api/runs/{}", created.run_id))
+                        .body(Body::empty())
+                        .unwrap(),
+                )
+                .await
+                .unwrap();
+            let restored_after_route: GameState = serde_json::from_slice(
+                &restored_after_route
+                    .into_body()
+                    .collect()
+                    .await
+                    .unwrap()
+                    .to_bytes(),
+            )
+            .unwrap();
+            assert_eq!(restored_after_route.route_history, selected.route_history);
+            exercised = true;
+            break;
+        }
+        assert!(
+            exercised,
+            "the deterministic seed sample must produce at least one survivable event"
+        );
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[tokio::test]
+    async fn legacy_intermission_save_is_migrated_and_can_continue() {
+        let dir = std::env::temp_dir().join(format!("slotbound-api-legacy-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+
+        let mut legacy = GameState::new(7001, "legacy-run");
+        for unit in &mut legacy.units {
+            unit.attack = 100;
+            unit.health = 100;
+            unit.current_health = None;
+        }
+        legacy.units[0].imprint = Some("Pierce".to_string());
+        legacy.battle().unwrap();
+        assert_eq!(legacy.phase, slotbound_core::RunPhase::Intermission);
+        let mut value = serde_json::to_value(&legacy).unwrap();
+        let object = value.as_object_mut().unwrap();
+        object.insert("ruleset_version".to_string(), serde_json::json!(1));
+        for key in [
+            "pending_event",
+            "pending_route",
+            "current_route",
+            "route_history",
+        ] {
+            object.remove(key);
+        }
+        let battle = object
+            .get_mut("last_battle")
+            .unwrap()
+            .as_object_mut()
+            .unwrap();
+        for key in ["route", "allies", "enemies"] {
+            battle.remove(key);
+        }
+        if let Some(units) = object
+            .get_mut("units")
+            .and_then(serde_json::Value::as_array_mut)
+        {
+            for unit in units {
+                if let Some(fields) = unit.as_object_mut() {
+                    fields.remove("traits");
+                    fields.remove("imprints");
+                }
+            }
+        }
+        fs::write(
+            dir.join("legacy-run.json"),
+            serde_json::to_vec(&value).unwrap(),
+        )
+        .unwrap();
+
+        let router = app_with_data_dir(dir.clone());
+        let response = router
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .uri("/api/runs/legacy-run")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        let migrated: GameState =
+            serde_json::from_slice(&response.into_body().collect().await.unwrap().to_bytes())
+                .unwrap();
+        assert_eq!(migrated.ruleset_version, 4);
+        assert!(migrated.pending_event.is_some());
+        assert!(migrated.units.iter().all(|unit| unit.traits.len() == 1));
+        assert_eq!(
+            migrated.units[0].imprints[0].kind,
+            slotbound_core::UnitImprint::Pierce
+        );
+
+        let resolved = router
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/api/runs/legacy-run/event")
+                    .header(header::CONTENT_TYPE, "application/json")
+                    .body(Body::from(r#"{"index":1}"#))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(resolved.status(), StatusCode::OK);
+        let after_event: GameState =
+            serde_json::from_slice(&resolved.into_body().collect().await.unwrap().to_bytes())
+                .unwrap();
+        assert!(after_event.pending_event.is_none());
+        assert_eq!(after_event.pending_route.as_ref().unwrap().len(), 3);
+
+        let selected = router
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/api/runs/legacy-run/route")
+                    .header(header::CONTENT_TYPE, "application/json")
+                    .body(Body::from(r#"{"index":0}"#))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(selected.status(), StatusCode::OK);
+        let after_route: GameState =
+            serde_json::from_slice(&selected.into_body().collect().await.unwrap().to_bytes())
+                .unwrap();
+        assert!(after_route.pending_route.is_none());
+        assert_eq!(after_route.route_history.len(), 1);
+
+        let next = router
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/api/runs/legacy-run/next-wave")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(next.status(), StatusCode::OK);
+        let advanced: GameState =
+            serde_json::from_slice(&next.into_body().collect().await.unwrap().to_bytes()).unwrap();
+        assert_eq!(advanced.wave, 2);
+
         fs::remove_dir_all(dir).unwrap();
     }
 
