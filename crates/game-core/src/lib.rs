@@ -1187,7 +1187,7 @@ impl GameState {
                     target: target.name.clone(),
                     amount: damage,
                     remaining_health: remaining,
-                legacy_fields: BTreeMap::new(),
+                    legacy_fields: BTreeMap::new(),
                 });
                 if remaining == 0 {
                     events.push(BattleEvent {
@@ -1199,7 +1199,7 @@ impl GameState {
                         target: target.name.clone(),
                         amount: 0,
                         remaining_health: 0,
-                    legacy_fields: BTreeMap::new(),
+                        legacy_fields: BTreeMap::new(),
                     });
                     enemies.remove(target_index);
                 }
@@ -1236,7 +1236,7 @@ impl GameState {
                         target: splash_target.name.clone(),
                         amount: splash_damage.max(1),
                         remaining_health: splash_remaining,
-                    legacy_fields: BTreeMap::new(),
+                        legacy_fields: BTreeMap::new(),
                     });
                     if splash_remaining == 0 {
                         events.push(BattleEvent {
@@ -1248,7 +1248,7 @@ impl GameState {
                             target: splash_target.name,
                             amount: 0,
                             remaining_health: 0,
-                        legacy_fields: BTreeMap::new(),
+                            legacy_fields: BTreeMap::new(),
                         });
                         enemies.remove(splash_index);
                     }
@@ -1288,7 +1288,7 @@ impl GameState {
                             target: allies[ally_index].name.clone(),
                             amount: healed,
                             remaining_health: allies[ally_index].current_health,
-                        legacy_fields: BTreeMap::new(),
+                            legacy_fields: BTreeMap::new(),
                         });
                     }
                 }
@@ -1317,7 +1317,7 @@ impl GameState {
                         target: format!("{} · lane {}", target.name, target.position.lane + 1),
                         amount: 0,
                         remaining_health: target.current_health,
-                    legacy_fields: BTreeMap::new(),
+                        legacy_fields: BTreeMap::new(),
                     });
                 }
                 let telegraph_bonus = if enemy.boss && tick % 3 == 0 { 2 } else { 0 };
@@ -1345,7 +1345,7 @@ impl GameState {
                     target: target.name.clone(),
                     amount: damage,
                     remaining_health: remaining,
-                legacy_fields: BTreeMap::new(),
+                    legacy_fields: BTreeMap::new(),
                 });
                 if remaining == 0 {
                     events.push(BattleEvent {
@@ -1357,7 +1357,7 @@ impl GameState {
                         target: target.name,
                         amount: 0,
                         remaining_health: 0,
-                    legacy_fields: BTreeMap::new(),
+                        legacy_fields: BTreeMap::new(),
                     });
                 }
             }
@@ -1433,7 +1433,7 @@ impl GameState {
             target: if victory { "Victory" } else { "Defeat" }.to_string(),
             amount: damage_taken,
             remaining_health: u32::from(self.hearts),
-        legacy_fields: BTreeMap::new(),
+            legacy_fields: BTreeMap::new(),
         });
         let report = BattleReport {
             wave: self.wave,
