@@ -470,13 +470,20 @@ pub enum BattleEventKind {
     BattleEnded,
 }
 
+fn null_u64_as_zero<'de, D>(deserializer: D) -> Result<u64, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    Ok(Option::<u64>::deserialize(deserializer)?.unwrap_or_default())
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
 pub struct BattleEvent {
     pub tick: u32,
     pub kind: BattleEventKind,
     #[serde(default)]
     pub actor_id: u64,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "null_u64_as_zero")]
     pub target_id: u64,
     #[serde(default)]
     pub actor: String,
@@ -3621,7 +3628,10 @@ mod tests {
             "events": [
                 {"kind": "move", "tick": 1, "actor_id": 1, "target_id": 1000000, "amount": 0, "position": {"x": 1, "y": 0}},
                 {"kind": "attack", "tick": 2, "actor_id": 1, "target_id": 1000000, "amount": 7, "position": {"x": 2, "y": 0}},
-                {"kind": "critical", "tick": 3, "actor_id": 2, "target_id": 1000000, "amount": 12, "position": {"x": 2, "y": 1}}
+                {"kind": "critical", "tick": 3, "actor_id": 2, "target_id": 1000000, "amount": 12, "position": {"x": 2, "y": 1}},
+                {"kind": "leak", "tick": 4, "actor_id": 1000002, "target_id": null, "amount": 1},
+                {"kind": "ability", "tick": 5, "actor_id": 3, "target_id": 1000002, "amount": 4},
+                {"kind": "enemy_defeated", "tick": 6, "actor_id": 2, "target_id": 1000000, "amount": 0}
             ], "route": null, "allies": [], "enemies": [],
             "enemies_defeated": 3, "legacy_timeline": [{"tick": 1, "kind": "attack"}]
         });
@@ -3646,6 +3656,10 @@ mod tests {
         assert_eq!(battle.events[0].kind, BattleEventKind::Move);
         assert_eq!(battle.events[1].kind, BattleEventKind::Attack);
         assert_eq!(battle.events[2].kind, BattleEventKind::Critical);
+        assert_eq!(battle.events[3].kind, BattleEventKind::Leak);
+        assert_eq!(battle.events[3].target_id, 0);
+        assert_eq!(battle.events[4].kind, BattleEventKind::Ability);
+        assert_eq!(battle.events[5].kind, BattleEventKind::EnemyDefeated);
         assert!(battle.events[0].legacy_fields.contains_key("position"));
 
         game.migrate_legacy_state();
@@ -3659,6 +3673,9 @@ mod tests {
         assert_eq!(saved["last_battle"]["events"][0]["position"]["x"], 1);
         assert_eq!(saved["last_battle"]["events"][1]["kind"], "attack");
         assert_eq!(saved["last_battle"]["events"][2]["kind"], "critical");
+        assert_eq!(saved["last_battle"]["events"][3]["target_id"], 0);
+        assert_eq!(saved["last_battle"]["events"][4]["kind"], "ability");
+        assert_eq!(saved["last_battle"]["events"][5]["kind"], "enemy_defeated");
         assert_eq!(saved["board"][0][1], "beast");
         let reloaded: GameState =
             serde_json::from_value(saved).expect("round-tripped legacy save reloads");
