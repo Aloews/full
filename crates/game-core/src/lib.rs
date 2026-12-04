@@ -3606,7 +3606,10 @@ mod tests {
         assert!(game.units[0].legacy_fields.contains_key("position"));
         assert!(game.legacy_fields.contains_key("blast_available"));
         assert!(game.legacy_fields.contains_key("campaign_metadata"));
-        let battle = game.last_battle.as_ref().expect("legacy battle report is preserved");
+        let battle = game
+            .last_battle
+            .as_ref()
+            .expect("legacy battle report is preserved");
         assert!(battle.legacy_fields.contains_key("enemies_defeated"));
         assert!(battle.legacy_fields.contains_key("legacy_timeline"));
 
