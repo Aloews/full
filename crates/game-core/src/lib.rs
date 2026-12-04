@@ -451,6 +451,16 @@ pub struct BattleReport {
 #[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 pub enum BattleEventKind {
+    #[serde(alias = "attack")]
+    Attack,
+    #[serde(alias = "move")]
+    Move,
+    #[serde(alias = "critical")]
+    Critical,
+    #[serde(alias = "leak")]
+    Leak,
+    #[serde(alias = "ability")]
+    Ability,
     AllyAttack,
     EnemyAttack,
     AllyDefeated,
@@ -464,12 +474,20 @@ pub enum BattleEventKind {
 pub struct BattleEvent {
     pub tick: u32,
     pub kind: BattleEventKind,
+    #[serde(default)]
     pub actor_id: u64,
+    #[serde(default)]
     pub target_id: u64,
+    #[serde(default)]
     pub actor: String,
+    #[serde(default)]
     pub target: String,
+    #[serde(default)]
     pub amount: u32,
+    #[serde(default)]
     pub remaining_health: u32,
+    #[serde(flatten, default)]
+    legacy_fields: BTreeMap<String, Value>,
 }
 
 #[derive(Clone, Debug)]
@@ -1169,6 +1187,7 @@ impl GameState {
                     target: target.name.clone(),
                     amount: damage,
                     remaining_health: remaining,
+                legacy_fields: BTreeMap::new(),
                 });
                 if remaining == 0 {
                     events.push(BattleEvent {
@@ -1180,6 +1199,7 @@ impl GameState {
                         target: target.name.clone(),
                         amount: 0,
                         remaining_health: 0,
+                    legacy_fields: BTreeMap::new(),
                     });
                     enemies.remove(target_index);
                 }
@@ -1216,6 +1236,7 @@ impl GameState {
                         target: splash_target.name.clone(),
                         amount: splash_damage.max(1),
                         remaining_health: splash_remaining,
+                    legacy_fields: BTreeMap::new(),
                     });
                     if splash_remaining == 0 {
                         events.push(BattleEvent {
@@ -1227,6 +1248,7 @@ impl GameState {
                             target: splash_target.name,
                             amount: 0,
                             remaining_health: 0,
+                        legacy_fields: BTreeMap::new(),
                         });
                         enemies.remove(splash_index);
                     }
@@ -1266,6 +1288,7 @@ impl GameState {
                             target: allies[ally_index].name.clone(),
                             amount: healed,
                             remaining_health: allies[ally_index].current_health,
+                        legacy_fields: BTreeMap::new(),
                         });
                     }
                 }
@@ -1294,6 +1317,7 @@ impl GameState {
                         target: format!("{} · lane {}", target.name, target.position.lane + 1),
                         amount: 0,
                         remaining_health: target.current_health,
+                    legacy_fields: BTreeMap::new(),
                     });
                 }
                 let telegraph_bonus = if enemy.boss && tick % 3 == 0 { 2 } else { 0 };
@@ -1321,6 +1345,7 @@ impl GameState {
                     target: target.name.clone(),
                     amount: damage,
                     remaining_health: remaining,
+                legacy_fields: BTreeMap::new(),
                 });
                 if remaining == 0 {
                     events.push(BattleEvent {
@@ -1332,6 +1357,7 @@ impl GameState {
                         target: target.name,
                         amount: 0,
                         remaining_health: 0,
+                    legacy_fields: BTreeMap::new(),
                     });
                 }
             }
@@ -1407,6 +1433,7 @@ impl GameState {
             target: if victory { "Victory" } else { "Defeat" }.to_string(),
             amount: damage_taken,
             remaining_health: u32::from(self.hearts),
+        legacy_fields: BTreeMap::new(),
         });
         let report = BattleReport {
             wave: self.wave,
@@ -3591,7 +3618,11 @@ mod tests {
         value["last_battle"] = serde_json::json!({
             "wave": 1, "boss": false, "army_power": 42, "enemy_power": 30,
             "victory": true, "damage_taken": 0, "gold_awarded": 15, "rounds": 2,
-            "events": [], "route": null, "allies": [], "enemies": [],
+            "events": [
+                {"kind": "move", "tick": 1, "actor_id": 1, "target_id": 1000000, "amount": 0, "position": {"x": 1, "y": 0}},
+                {"kind": "attack", "tick": 2, "actor_id": 1, "target_id": 1000000, "amount": 7, "position": {"x": 2, "y": 0}},
+                {"kind": "critical", "tick": 3, "actor_id": 2, "target_id": 1000000, "amount": 12, "position": {"x": 2, "y": 1}}
+            ], "route": null, "allies": [], "enemies": [],
             "enemies_defeated": 3, "legacy_timeline": [{"tick": 1, "kind": "attack"}]
         });
 
@@ -3612,6 +3643,10 @@ mod tests {
             .expect("legacy battle report is preserved");
         assert!(battle.legacy_fields.contains_key("enemies_defeated"));
         assert!(battle.legacy_fields.contains_key("legacy_timeline"));
+        assert_eq!(battle.events[0].kind, BattleEventKind::Move);
+        assert_eq!(battle.events[1].kind, BattleEventKind::Attack);
+        assert_eq!(battle.events[2].kind, BattleEventKind::Critical);
+        assert!(battle.events[0].legacy_fields.contains_key("position"));
 
         game.migrate_legacy_state();
         let saved = serde_json::to_value(&game).expect("migrated save serializes");
@@ -3621,6 +3656,9 @@ mod tests {
         assert_eq!(saved["units"][0]["position"]["x"], 1);
         assert_eq!(saved["last_battle"]["enemies_defeated"], 3);
         assert_eq!(saved["last_battle"]["legacy_timeline"][0]["kind"], "attack");
+        assert_eq!(saved["last_battle"]["events"][0]["position"]["x"], 1);
+        assert_eq!(saved["last_battle"]["events"][1]["kind"], "attack");
+        assert_eq!(saved["last_battle"]["events"][2]["kind"], "critical");
         assert_eq!(saved["board"][0][1], "beast");
         let reloaded: GameState =
             serde_json::from_value(saved).expect("round-tripped legacy save reloads");

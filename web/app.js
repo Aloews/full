@@ -362,7 +362,27 @@ function paintBattlefield(report, eventLimit) {
       add(entry.actor_id, entry.actor, 'enemy');
       add(entry.target_id, entry.target, 'ally', entry.remaining_health, entry.amount);
     }
-    if (entry.kind === 'enemy_defeated') add(entry.target_id, entry.target, 'enemy', 0);
+    if (['move', 'attack', 'critical', 'ability', 'leak'].includes(entry.kind)) {
+      const side = (id) => Number(id) >= 1_000_000 ? 'enemy' : 'ally';
+      const actorSide = side(entry.actor_id);
+      const targetSide = side(entry.target_id);
+      add(entry.actor_id, entry.actor || `Unit ${entry.actor_id}`, actorSide);
+      add(entry.target_id, entry.target || `Unit ${entry.target_id}`, targetSide);
+      const actor = actors.get(entry.actor_id);
+      if (actor && entry.position) {
+        actor.position = {
+          row: Math.max(0, Math.min(2, Number(entry.position.x ?? 1))),
+          lane: Math.max(0, Math.min(2, Number(entry.position.y ?? 1))),
+        };
+      }
+      if (['attack', 'critical', 'ability'].includes(entry.kind)) {
+        const target = actors.get(entry.target_id);
+        if (target) target.hp = Math.max(0, target.hp - Number(entry.amount || 0));
+      }
+    }
+    if (entry.kind === 'enemy_defeated') {
+      add(entry.target_id, entry.target || `Unit ${entry.target_id}`, 'enemy', 0);
+    }
     if (entry.kind === 'ally_defeated') add(entry.target_id, entry.target, 'ally', 0);
     if (entry.kind === 'unit_healed') add(entry.target_id, entry.target, 'ally', entry.remaining_health);
     if (entry.kind === 'boss_telegraph') {
@@ -460,10 +480,17 @@ function renderBattle(lost) {
         unit_healed: 'restores health to',
         boss_telegraph: 'telegraphs an attack at',
         battle_ended: 'ends the battle:',
+        move: 'moves towards',
+        attack: 'attacks',
+        critical: 'critically strikes',
+        ability: 'uses an ability on',
+        leak: 'leaks past',
       };
       const verb = verbs[entry.kind] || 'acts on';
+      const actor = entry.actor || `Unit ${entry.actor_id}`;
+      const target = entry.target || `Unit ${entry.target_id}`;
       const amount = entry.amount ? ` · ${entry.kind === 'unit_healed' ? '+' : '-'}${entry.amount} HP` : '';
-      return `<div class="combat-event ${esc(entry.kind)}"><span>R${entry.tick}</span><strong>${esc(entry.actor)}</strong> ${verb} <b>${esc(entry.target)}</b>${amount}</div>`;
+      return `<div class="combat-event ${esc(entry.kind)}"><span>R${entry.tick}</span><strong>${esc(actor)}</strong> ${verb} <b>${esc(target)}</b>${amount}</div>`;
     }).join('');
     const event = game.pending_event;
     const journeyMarkup = event ? `<section class="journey-event"><span class="eyebrow">JOURNEY ENCOUNTER · WAVE ${event.wave}</span><h3>${esc(event.title)}</h3><p>${esc(event.description)}</p><div class="journey-choices">${event.choices.map((choice, index) => { const costs = { moonwell_shrine: 60, travelling_merchant: 80, wounded_ranger: 50, bandit_ambush: 40 }; const cost = index === 0 ? (costs[event.kind] || 0) : 0; const blocked = game.gold < cost || (event.kind === "wounded_ranger" && index === 0 && game.units.length >= game.unit_limit); return `<button class="journey-choice" data-action="journey-choice" data-index="${index}" ${blocked ? "disabled" : ""}><strong>${esc(choice.label)}</strong><small>${esc(choice.description)}</small></button>`; }).join('')}</div></section>` : '';
