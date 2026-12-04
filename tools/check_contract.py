@@ -60,6 +60,12 @@ if "target.position.lane + 1" not in domain or "boss_telegraph" not in client:
     raise SystemExit("target-specific boss telegraph is not connected to the battlefield")
 if "function playBattleReplay(report)" not in client:
     raise SystemExit("battle replay renderer is missing")
+legacy_event_kinds = ("move", "attack", "critical", "ability", "leak")
+for kind in legacy_event_kinds:
+    if f"'{kind}'" not in client:
+        raise SystemExit(f"legacy production battle event is not rendered: {kind}")
+if "spatialKinds.includes(lastEvent.kind)" not in client:
+    raise SystemExit("legacy battle events are not connected to the pixel battlefield replay")
 if 'data-action="journey-choice"' not in client or "resolve_event" not in api:
     raise SystemExit("journey event choice flow is not connected")
 if "resolve_journey_event" not in api or "JourneyEventRequired" not in api:

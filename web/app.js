@@ -420,16 +420,30 @@ function paintBattlefield(report, eventLimit) {
   allies.forEach((unit, index) => drawUnit(unit, index, 'ally'));
   enemies.forEach((unit, index) => drawUnit(unit, index, 'enemy'));
   const lastEvent = events[events.length - 1];
-  if (lastEvent && ['ally_attack', 'enemy_attack', 'unit_healed', 'boss_telegraph'].includes(lastEvent.kind)) {
+  const spatialKinds = [
+    'ally_attack', 'enemy_attack', 'unit_healed', 'boss_telegraph',
+    'move', 'attack', 'critical', 'ability', 'leak',
+  ];
+  if (lastEvent && spatialKinds.includes(lastEvent.kind)) {
     const from = positions.get(lastEvent.actor_id);
     const to = positions.get(lastEvent.target_id);
     if (from && to) {
-      ctx.strokeStyle = lastEvent.kind === 'unit_healed' ? '#9bc477' : lastEvent.kind === 'boss_telegraph' ? '#e87958' : '#f3c969';
-      ctx.lineWidth = lastEvent.kind === 'boss_telegraph' ? 3 : 2;
-      ctx.setLineDash(lastEvent.kind === 'boss_telegraph' ? [3, 2] : []);
+      const legacyCritical = lastEvent.kind === 'critical';
+      const legacyMove = lastEvent.kind === 'move';
+      const legacyLeak = lastEvent.kind === 'leak';
+      const healing = lastEvent.kind === 'unit_healed';
+      const telegraph = lastEvent.kind === 'boss_telegraph';
+      ctx.strokeStyle = healing ? '#9bc477'
+        : telegraph || legacyLeak ? '#e87958'
+        : legacyCritical ? '#f08cda'
+        : legacyMove ? '#72b9d2' : '#f3c969';
+      ctx.lineWidth = telegraph || legacyCritical ? 3 : 2;
+      ctx.setLineDash(telegraph || legacyMove || legacyLeak ? [3, 2] : []);
       ctx.beginPath(); ctx.moveTo(from.x, from.y); ctx.lineTo(to.x, to.y); ctx.stroke();
       ctx.setLineDash([]);
-      px(to.x - 3, to.y - 3, 6, 6, lastEvent.kind === 'unit_healed' ? '#b7e0a1' : lastEvent.kind === 'boss_telegraph' ? '#e87958' : '#f3c969');
+      px(to.x - 3, to.y - 3, 6, 6, healing ? '#b7e0a1'
+        : telegraph || legacyLeak ? '#e87958'
+        : legacyCritical ? '#f08cda' : '#f3c969');
     }
   }
   ctx.fillStyle = '#f5e9bd'; ctx.font = 'bold 7px monospace';
@@ -488,7 +502,7 @@ function renderBattle(lost) {
       };
       const verb = verbs[entry.kind] || 'acts on';
       const actor = entry.actor || `Unit ${entry.actor_id}`;
-      const target = entry.target || `Unit ${entry.target_id}`;
+      const target = entry.target || (entry.kind === 'leak' ? 'your frontline' : `Unit ${entry.target_id}`);
       const amount = entry.amount ? ` · ${entry.kind === 'unit_healed' ? '+' : '-'}${entry.amount} HP` : '';
       return `<div class="combat-event ${esc(entry.kind)}"><span>R${entry.tick}</span><strong>${esc(actor)}</strong> ${verb} <b>${esc(target)}</b>${amount}</div>`;
     }).join('');
