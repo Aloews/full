@@ -80,10 +80,12 @@ if missing_ids:
 for dynamic_id in dynamic_ids:
     if f'id="{dynamic_id}"' not in client:
         raise SystemExit(f"browser dynamic control is not rendered: {dynamic_id}")
-for asset in ("/app.js", "/style.css"):
+for asset in ("/app.js", "/style.css", "/pixel.css"):
     if asset not in api:
         raise SystemExit(f"API static asset route missing: {asset}")
     if not (ROOT / "web" / asset.lstrip("/")).is_file():
         raise SystemExit(f"static asset not found: {asset}")
+if 'href="/pixel.css"' not in html:
+    raise SystemExit("pixel overrides are not loaded after the base stylesheet")
 
 print(f"Contract OK: {len(required_routes)} API routes, {len(selectors)} DOM selectors, static assets present.")

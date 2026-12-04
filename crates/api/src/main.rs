@@ -223,6 +223,7 @@ fn app_with_storage(data_dir: PathBuf, pool: Option<PgPool>) -> Router {
         .route("/", get(index))
         .route("/app.js", get(javascript))
         .route("/style.css", get(stylesheet))
+        .route("/pixel.css", get(pixel_stylesheet))
         .route("/healthz", get(health))
         .route("/api/runs", post(create_run))
         .route("/api/runs/{run_id}", get(get_run))
@@ -322,6 +323,13 @@ async fn stylesheet() -> Response {
     (
         [(axum::http::header::CONTENT_TYPE, "text/css; charset=utf-8")],
         include_str!("../../../web/style.css"),
+    )
+        .into_response()
+}
+async fn pixel_stylesheet() -> Response {
+    (
+        [(axum::http::header::CONTENT_TYPE, "text/css; charset=utf-8")],
+        include_str!("../../../web/pixel.css"),
     )
         .into_response()
 }
